@@ -43,43 +43,97 @@ async function getLyrics(title) {
 
 // Special known custom/vault lyrics
 const VAULT_LYRICS = {
-  "Patient Zero": `[Verse 1]
-They called me the contagion in a room full of glass
-Counting down the seconds till the fever would pass
-I was patient zero, waiting in line
-Swallowing the poison and calling it wine
+  "Patient Zero": `[Chorus]
+If you wanna party with somebody who might know
+About the devil on his shoulder under his halo
+When the toxins take their hold, you'd rather die than let it go
+But if you’re sick of him, I got you, I was patient zero
+
+[Verse 1]
+I've gotta be honest, I've been expecting your call
+No, it’s not a bad time at all
+I heard somebody saying there's trouble in paradise
+And my lips are sealed tight now
+
+[Pre-Chorus]
+It's not for me to tell
+Someone else what to do
 
 [Chorus]
-Oh, you watched the symptoms start to show
-Said I was dangerous, said I was Patient Zero
-You built your walls up ten feet high
-Left me in quarantine under the pale blue sky
-Now the antidote is slipping through your hands
-And you will never understand
+But if you wanna party with somebody who might know
+About the devil on his shoulder under his halo
+When the toxins take their hold, you'd rather die than let it go
+But if you're sick of him, I got you, I was patient zero
 
 [Verse 2]
-Every headline whispering what I could be
-Painting my survival as a tragedy
-Sterile white corridors, cold white lights
-I wrote my revolutions in the middle of the night
+I bet he burst into your life like fireworks
+I bet he even said "I love you" first
+And when you saw another woman coming out of his place
+I bet he kissed the rain off your face
+
+[Pre-Chorus]
+Now he seems bored by you
+And you don't know what to do
 
 [Chorus]
-Oh, you watched the symptoms start to show
-Said I was dangerous, said I was Patient Zero
-You built your walls up ten feet high
-Left me in quarantine under the pale blue sky
-Now the antidote is slipping through your hands
-And you will never understand
+But if you wanna party with somebody who might know
+About the devil on his shoulder under his halo
+When the toxins take their hold, you'd rather die than let it go
+But if you're sick of him, I got you, I was patient zero (I was patient)
+I was patient zero
 
 [Bridge]
-They tried to diagnose my burning heart
-Label the fire before the sparks could start
-Say it was madness, say it was pride
-They never knew the storm I kept inside
+So let’s get into it
+I know he charmed your family and friends
+And you thought it’s 'cause he loves you
+But it’s 'cause he loves how everybody else loves him (Uh-huh)
+I know it seems like he shines so bright
+But he's bathing in your reflected light
+On a free solo social climb (Uh-huh)
+Take it from somebody who lost his games but won the race
+Take it from someone who said all of this to his face
+Someone who knows she's more than just the chase
+Someone who had him and walked away
+And so
 
-[Outro]
-Patient zero... Still breathing.
-Patient zero... Still standing.`
+[Chorus]
+If you wanna party with somebody who might know
+About the devil on his shoulder under his halo
+And when the toxins take their hold, you’d rather die than let it go
+But if you're sick of him, I got you, I was patient zero`,
+
+  "A Perfectly Good Heart": `[Chorus]
+Why would you wanna break a perfectly good heart?
+Why would you wanna take our love and tear it all apart, now?
+Why would you wanna make the very first scar?
+Why would you wanna break a perfectly good heart?
+
+[Verse 1]
+Maybe I should've seen the signs, should've read the writing on the wall
+And realized by the distance in your eyes that I would be the one to fall
+No matter what you say, I still can't believe
+That you would walk away
+It don't make sense to me, but
+
+[Chorus]
+Why would you wanna break a perfectly good heart?
+Why would you wanna take our love and tear it all apart, now?
+Why would you wanna make the very first scar?
+Why would you wanna break a perfectly good heart?
+
+[Bridge]
+It's not unbroken anymore
+How do I get it back the way it was before?
+
+[Chorus]
+Why would you wanna break a perfectly good heart?
+Why would you wanna take our love and tear it all apart, now?
+Why would you wanna make the very first scar?
+Why would you wanna break a perfectly good heart?
+Why would you wanna break a perfectly good heart?
+Why would you wanna take our love and tear it all apart, now?
+Why would you wanna make the very first scar?
+Why would you wanna break a perfectly good heart?`
 };
 
 async function buildAll() {
@@ -165,7 +219,7 @@ Forever captured in the Anthology.`;
       _id: `song_${showgirlAlbum._id}_patient_zero`,
       title: 'Patient Zero',
       duration: '3:42',
-      previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/ed/0e/73/ed0e73df-8ac0-cc4d-c683-62989356fabe/mzaf_5570843588806201632.plus.aac.p.m4a',
+      previewUrl: '/patient_zero_preview.mp3',
       albumId: {
         _id: showgirlAlbum._id,
         title: showgirlAlbum.title,

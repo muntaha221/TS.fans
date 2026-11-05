@@ -1,7 +1,7 @@
 import { initialAlbumsData } from '../data/discographyData';
 
-const ALBUMS_STORAGE_KEY = 'swiftay_discography_albums_v5';
-const FANS_STORAGE_KEY = 'swiftay_community_fans_v5';
+const ALBUMS_STORAGE_KEY = 'swiftay_discography_albums_v7';
+const FANS_STORAGE_KEY = 'swiftay_community_fans_v7';
 
 const initialFansData = [
   {
@@ -41,12 +41,26 @@ class DiscographyService {
         'swiftay_discography_albums_v2',
         'swiftay_discography_albums_v3',
         'swiftay_discography_albums_v4',
+        'swiftay_discography_albums_v5',
+        'swiftay_discography_albums_v6',
         'swiftay_community_fans',
-        'swiftay_community_fans_v2'
+        'swiftay_community_fans_v2',
+        'swiftay_community_fans_v5',
+        'swiftay_community_fans_v6'
       ];
       legacyKeys.forEach(k => {
         try { localStorage.removeItem(k); } catch (e) {}
       });
+
+      // Clear all cached lyrics so fresh real lyrics are fetched from LRCLIB
+      try {
+        const keysToDelete = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('swiftay_lyrics_cache_')) keysToDelete.push(k);
+        }
+        keysToDelete.forEach(k => localStorage.removeItem(k));
+      } catch (e) {}
 
       const stored = localStorage.getItem(ALBUMS_STORAGE_KEY);
       if (!stored) {
