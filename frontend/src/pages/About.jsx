@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 
@@ -121,6 +122,16 @@ const About = () => {
                 {journeyData[activeIndex].desc}
               </p>
             </div>
+          </div>
+
+          <div className="mt-8 pt-8 border-t border-white/[0.06] text-center">
+            <Link
+              to="/journey"
+              className="inline-flex items-center gap-3 px-8 py-4 rounded-full bg-gradient-to-r from-violet-600 to-blue-600 text-white font-black text-sm hover:scale-105 active:scale-95 transition-all shadow-[0_0_30px_rgba(124,58,237,0.3)]"
+            >
+              <span>Explore The Full 12-Era Odyssey &amp; Historic Speeches</span>
+              <span>✨</span>
+            </Link>
           </div>
         </div>
 

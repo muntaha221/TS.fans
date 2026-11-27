@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import Logo from './Logo';
 
 const Navbar = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -8,8 +9,9 @@ const Navbar = () => {
   const isActive = (path) => location.pathname === path;
 
   const navLinks = [
-    { to: '/about', label: 'About' },
+    { to: '/journey', label: 'Her Journey', badge: 'New' },
     { to: '/albums', label: 'Discography' },
+    { to: '/about', label: 'About' },
     { to: '/community', label: 'Community' },
   ];
 
@@ -17,27 +19,28 @@ const Navbar = () => {
     <nav className="glass-nav transition-all duration-500">
       <div className="container mx-auto px-4 sm:px-6 lg:px-12">
         <div className="flex justify-between items-center h-16 sm:h-20">
-          <Link to="/" className="text-xl sm:text-2xl font-black tracking-tighter hover:scale-105 transition-transform duration-500 flex items-center gap-2 group">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-violet-600 to-blue-600 flex items-center justify-center shadow-[0_0_20px_rgba(124,58,237,0.4)] group-hover:rotate-12 transition-transform">
-              <span className="text-white text-lg sm:text-xl font-serif">S</span>
-            </div>
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-violet-200 to-blue-300 font-black tracking-widest uppercase text-sm sm:text-base">
-              SWIFtAY
-            </span>
-          </Link>
+          <Logo size="md" linkTo="/" />
 
           <div className="hidden md:flex items-center space-x-8">
             {navLinks.map(link => (
               <Link
                 key={link.to}
                 to={link.to}
-                className={`font-bold text-sm transition-all hover:-translate-y-0.5 ${
+                className={`relative font-bold text-sm transition-all hover:-translate-y-0.5 flex items-center gap-1.5 ${
                   isActive(link.to) 
                     ? 'text-violet-400' 
                     : 'text-slate-400 hover:text-violet-300'
                 }`}
               >
-                {link.label}
+                <span>{link.label}</span>
+                {link.badge && (
+                  <span className="px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider rounded-full bg-violet-600/30 text-violet-300 border border-violet-500/30 animate-pulse">
+                    {link.badge}
+                  </span>
+                )}
+                {isActive(link.to) && (
+                  <span className="absolute -bottom-1.5 left-0 right-0 h-[2px] bg-gradient-to-r from-violet-500 to-blue-500 rounded-full"></span>
+                )}
               </Link>
             ))}
           </div>
@@ -59,13 +62,18 @@ const Navbar = () => {
                 key={link.to}
                 to={link.to}
                 onClick={() => setIsMenuOpen(false)}
-                className={`block px-4 py-3 rounded-xl text-base font-bold transition-all ${
+                className={`flex items-center justify-between px-4 py-3 rounded-xl text-base font-bold transition-all ${
                   isActive(link.to)
                     ? 'bg-violet-600/20 text-violet-400 border border-violet-500/20'
                     : 'text-slate-300 hover:bg-white/5 border border-transparent'
                 }`}
               >
-                {link.label}
+                <span>{link.label}</span>
+                {link.badge && (
+                  <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full bg-violet-600/30 text-violet-300 border border-violet-500/30">
+                    {link.badge}
+                  </span>
+                )}
               </Link>
             ))}
           </div>

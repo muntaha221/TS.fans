@@ -39,6 +39,99 @@
     @apply bg-black/70 backdrop-blur-2xl border-b border-white/[0.04] sticky top-0 z-50;
   }
 
+  /* Ultra-smooth Water Transparency & Refraction Effects */
+  .glass-water {
+    background: radial-gradient(120% 120% at 20% 10%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 40%, rgba(124, 58, 237, 0.03) 100%);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 
+      0 20px 50px -10px rgba(0, 0, 0, 0.6),
+      inset 0 1px 1px 0 rgba(255, 255, 255, 0.3),
+      inset 0 -1px 2px 0 rgba(0, 0, 0, 0.4);
+    will-change: transform, opacity;
+  }
+
+  .glass-water-glow {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .glass-water-glow::before {
+    content: '';
+    position: absolute;
+    inset: -50%;
+    background: radial-gradient(circle at center, rgba(167, 139, 250, 0.15), transparent 70%);
+    opacity: 0;
+    transition: opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+    pointer-events: none;
+    transform: scale(0.8);
+  }
+
+  .glass-water-glow:hover::before {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+
+  /* Water Ripple / Shimmer Effect */
+  .water-shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .water-shimmer::after {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -150%;
+    width: 200%;
+    height: 200%;
+    background: linear-gradient(
+      115deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.03) 30%,
+      rgba(255, 255, 255, 0.15) 50%,
+      rgba(255, 255, 255, 0.03) 70%,
+      transparent 100%
+    );
+    transform: rotate(25deg);
+    animation: waterWave 8s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  @keyframes waterWave {
+    0% { transform: translateX(0%) rotate(25deg); }
+    50% { transform: translateX(120%) rotate(25deg); }
+    100% { transform: translateX(0%) rotate(25deg); }
+  }
+
+  /* Stylish Animated Logo S Badge */
+  .logo-s-badge {
+    position: relative;
+    background: linear-gradient(135deg, #7c3aed 0%, #3b82f6 50%, #ec4899 100%);
+    box-shadow: 
+      0 0 25px rgba(124, 58, 237, 0.5),
+      inset 0 1px 2px rgba(255, 255, 255, 0.4);
+    transition: all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .logo-s-badge::before {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+    background: linear-gradient(45deg, #7c3aed, #3b82f6, #a855f7, #ec4899);
+    z-index: -1;
+    opacity: 0.7;
+    filter: blur(8px);
+    animation: pulseAura 3s ease-in-out infinite alternate;
+  }
+
+  @keyframes pulseAura {
+    0% { transform: scale(0.95); opacity: 0.5; filter: blur(6px); }
+    100% { transform: scale(1.15); opacity: 0.9; filter: blur(12px); }
+  }
+
   .btn-premium {
     @apply relative px-8 py-4 bg-gradient-to-r from-violet-600 to-blue-600 rounded-full font-bold text-white
            transition-all duration-300 hover:scale-105 hover:shadow-[0_0_30px_rgba(124,58,237,0.4)]

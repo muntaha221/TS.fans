@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
 import AlbumCard from '../components/AlbumCard';
+import QuotesVault from '../components/QuotesVault';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
@@ -17,6 +18,7 @@ const Home = () => {
   const subtitleRef = useRef(null);
   const buttonsRef = useRef(null);
   const sectionTitleRef = useRef(null);
+  const journeyBannerRef = useRef(null);
 
   useEffect(() => {
     const fetchAlbums = async () => {
@@ -94,6 +96,19 @@ const Home = () => {
       ease: "power2.out"
     });
 
+    if (journeyBannerRef.current) {
+      gsap.from(journeyBannerRef.current, {
+        scrollTrigger: {
+          trigger: journeyBannerRef.current,
+          start: "top 85%",
+        },
+        y: 50,
+        opacity: 0,
+        duration: 1.2,
+        ease: "power2.out"
+      });
+    }
+
   }, { scope: containerRef });
 
   return (
@@ -111,73 +126,74 @@ const Home = () => {
         </div>
 
         <div className="relative z-10 container mx-auto px-4 sm:px-6 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-1 mb-8 sm:mb-12 rounded-full border border-white/[0.06] bg-white/[0.03] backdrop-blur-xl">
-            <div className="w-1.5 h-1.5 rounded-full bg-violet-500 animate-ping"></div>
-            <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-[0.4em] sm:tracking-[0.6em] text-violet-400">Welcome to SWIFtAY</span>
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 mb-6 sm:mb-10 rounded-full border border-white/[0.08] bg-white/[0.04] backdrop-blur-xl">
+            <div className="w-2 h-2 rounded-full bg-violet-400 animate-ping"></div>
+            <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.4em] sm:tracking-[0.6em] text-violet-300">Welcome to SWIFtAY</span>
           </div>
 
           <h1 ref={titleRef} className="flex flex-col items-center mb-6 sm:mb-10 filter">
-            <span className="text-lg sm:text-2xl md:text-3xl font-serif italic text-slate-600 mb-1 sm:mb-2 tracking-widest opacity-80">The Ultimate</span>
+            <span className="text-lg sm:text-2xl md:text-3xl font-serif italic text-slate-500 mb-1 sm:mb-2 tracking-widest opacity-80">The Ultimate</span>
             <span className="text-5xl sm:text-7xl md:text-[9rem] font-black tracking-tighter leading-[0.85] text-white">
-              SWIFt<span className="text-transparent bg-clip-text bg-gradient-to-tr from-violet-400 via-blue-400 to-indigo-400">AY</span>
+              SWIFt<span className="text-transparent bg-clip-text bg-gradient-to-tr from-violet-400 via-fuchsia-400 to-cyan-400">AY</span>
             </span>
-            <span className="text-[8px] sm:text-xs md:text-sm font-black uppercase tracking-[0.8em] sm:tracking-[1.5em] text-violet-500/50 mt-3 sm:mt-6 ml-3 sm:ml-6">E X P E R I E N C E</span>
+            <span className="text-[8px] sm:text-xs md:text-sm font-black uppercase tracking-[0.8em] sm:tracking-[1.5em] text-violet-400/60 mt-3 sm:mt-6 ml-3 sm:ml-6">E X P E R I E N C E</span>
           </h1>
 
-          <p ref={subtitleRef} className="text-sm sm:text-lg md:text-xl text-slate-500 max-w-2xl mx-auto mb-8 sm:mb-16 font-light leading-relaxed font-serif italic px-4">
+          <p ref={subtitleRef} className="text-sm sm:text-lg md:text-xl text-slate-400 max-w-2xl mx-auto mb-8 sm:mb-14 font-light leading-relaxed font-serif italic px-4">
             "In this hub, we don't just listen to the music. We live through the <span className="text-white font-bold not-italic">Eras</span> that defined a generation."
           </p>
 
-          <div ref={buttonsRef} className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6">
-            <Link to="/albums" className="group px-6 sm:px-10 py-3 sm:py-4 rounded-full bg-white text-black font-black text-sm sm:text-lg hover:bg-violet-600 hover:text-white transition-all duration-500 shadow-2xl transform hover:-translate-y-1 active:scale-95 flex items-center gap-2 sm:gap-3 w-full sm:w-auto justify-center">
-              Explore the Eras
-              <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-black/5 flex items-center justify-center group-hover:bg-white/20 transition-colors">
-                <svg className="w-2.5 h-2.5 sm:w-3 sm:h-3 group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                </svg>
-              </div>
+          <div ref={buttonsRef} className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 max-w-xl mx-auto">
+            <Link to="/journey" className="group px-6 sm:px-8 py-3.5 sm:py-4 rounded-full bg-gradient-to-r from-violet-600 via-fuchsia-600 to-indigo-600 text-white font-black text-sm sm:text-base hover:scale-105 active:scale-95 transition-all duration-300 shadow-[0_0_30px_rgba(124,58,237,0.4)] flex items-center gap-2 sm:gap-3 w-full sm:w-auto justify-center">
+              <span>Explore Her Journey</span>
+              <span className="group-hover:translate-x-1 transition-transform">✨</span>
             </Link>
 
-            <Link to="/albums" className="group px-6 sm:px-10 py-3 sm:py-4 rounded-full border border-white/[0.08] bg-white/[0.03] backdrop-blur-xl hover:bg-white/10 transition-all font-black text-sm sm:text-lg text-white flex items-center gap-2 sm:gap-3 w-full sm:w-auto justify-center">
-              Listen & Lyrics
-              <span className="text-violet-400 group-hover:scale-125 transition-transform">🎤</span>
+            <Link to="/albums" className="group px-6 sm:px-8 py-3.5 sm:py-4 rounded-full bg-white text-black font-black text-sm sm:text-base hover:bg-slate-200 transition-all duration-300 shadow-xl flex items-center gap-2 sm:gap-3 w-full sm:w-auto justify-center">
+              <span>All 12 Eras</span>
+              <span>&rarr;</span>
+            </Link>
+
+            <Link to="/albums" className="group px-6 sm:px-8 py-3.5 sm:py-4 rounded-full border border-white/[0.1] bg-white/[0.04] backdrop-blur-xl hover:bg-white/10 transition-all font-bold text-sm sm:text-base text-white flex items-center gap-2 w-full sm:w-auto justify-center">
+              <span>Listen &amp; Lyrics</span>
+              <span className="text-violet-400">🎤</span>
             </Link>
           </div>
         </div>
 
         {/* Scroll Indicator */}
-        <div className="absolute bottom-6 sm:bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3 sm:gap-4">
+        <div className="absolute bottom-6 sm:bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3 sm:gap-4 pointer-events-none">
           <div className="w-[1px] h-10 sm:h-16 bg-gradient-to-b from-violet-500 to-transparent"></div>
-          <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.4em] text-slate-600 animate-bounce">Scroll</span>
+          <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.4em] text-slate-500 animate-bounce">Scroll</span>
         </div>
       </section>
 
       {/* Featured Records Section */}
-      <section className="py-16 sm:py-32 container mx-auto px-4 sm:px-6">
-        <div ref={sectionTitleRef} className="flex flex-col md:flex-row md:items-end justify-between mb-12 sm:mb-24 gap-6 sm:gap-8">
+      <section className="py-16 sm:py-28 container mx-auto px-4 sm:px-6 lg:px-12">
+        <div ref={sectionTitleRef} className="flex flex-col md:flex-row md:items-end justify-between mb-12 sm:mb-20 gap-6 sm:gap-8">
           <div>
-            <div className="flex items-center gap-3 mb-4 sm:mb-6">
+            <div className="flex items-center gap-3 mb-4">
                <div className="w-8 sm:w-12 h-[2px] bg-violet-500"></div>
-               <span className="text-violet-500 font-black uppercase tracking-widest text-[10px] sm:text-xs">A Lifetime of Music</span>
+               <span className="text-violet-400 font-black uppercase tracking-widest text-[10px] sm:text-xs">A Lifetime of Music</span>
             </div>
-            <h2 className="text-4xl sm:text-6xl md:text-8xl font-black tracking-tighter">Featured Records</h2>
+            <h2 className="text-3xl sm:text-5xl md:text-7xl font-black tracking-tight text-white">Featured Records</h2>
           </div>
-          <Link to="/albums" className="group flex items-center gap-3 sm:gap-4 text-slate-600 font-black hover:text-white transition-all text-sm sm:text-lg">
-            View All Eras
-            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-white/[0.06] flex items-center justify-center group-hover:border-violet-500 group-hover:bg-violet-500/10 transition-all">
+          <Link to="/albums" className="group flex items-center gap-3 text-slate-400 font-bold hover:text-white transition-all text-sm sm:text-base">
+            View All 12 Eras
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-white/10 flex items-center justify-center group-hover:border-violet-500 group-hover:bg-violet-500/20 transition-all">
               &rarr;
             </div>
           </Link>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-12">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-8">
             {[1, 2, 3, 4].map(n => (
               <div key={n} className="bg-white/[0.03] rounded-2xl aspect-[3/4] animate-pulse"></div>
             ))}
           </div>
         ) : featuredAlbums.length > 0 ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-12">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-8">
             {featuredAlbums.map((album) => (
               <div key={album._id} className="album-card-reveal">
                 <AlbumCard album={album} />
@@ -189,6 +205,46 @@ const Home = () => {
             <p className="text-slate-500 font-bold text-lg">No albums loaded yet. Check back soon!</p>
           </div>
         )}
+      </section>
+
+      {/* Odyssey Journey Preview Banner */}
+      <section className="container mx-auto px-4 sm:px-6 lg:px-12 py-8">
+        <div 
+          ref={journeyBannerRef}
+          className="relative rounded-3xl sm:rounded-[3rem] p-8 sm:p-14 glass-water border-violet-500/20 overflow-hidden shadow-2xl"
+        >
+          <div className="absolute top-0 right-0 w-96 h-96 bg-fuchsia-600/10 blur-[100px] pointer-events-none rounded-full"></div>
+          <div className="absolute bottom-0 left-0 w-96 h-96 bg-blue-600/10 blur-[100px] pointer-events-none rounded-full"></div>
+
+          <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-8">
+            <div className="max-w-2xl space-y-4 text-center lg:text-left">
+              <span className="px-3.5 py-1 rounded-full bg-violet-600/20 border border-violet-500/30 text-violet-300 text-xs font-black uppercase tracking-wider">
+                Interactive Chronology • 2006 to 2026
+              </span>
+              <h3 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
+                Walk Through The Complete Eras Journey
+              </h3>
+              <p className="text-slate-300 text-sm sm:text-base leading-relaxed font-light">
+                Explore the stories, iconic speeches, visual aesthetics, and historical milestones of all twelve eras—from her self-titled acoustic debut to the monumental worldwide Eras Tour and vault anthology.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto justify-center">
+              <Link
+                to="/journey"
+                className="px-8 py-4 rounded-full bg-white text-black font-black text-sm hover:bg-violet-400 hover:text-white transition-all duration-300 shadow-xl hover:scale-105 active:scale-95 flex items-center justify-center gap-2"
+              >
+                <span>Launch Journey Experience</span>
+                <span>✨</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Quotes & Speeches Section */}
+      <section className="container mx-auto px-4 sm:px-6 lg:px-12 py-12 sm:py-20">
+        <QuotesVault title="Her Iconic Speeches &amp; Words" showSpeeches={true} />
       </section>
     </div>
   );

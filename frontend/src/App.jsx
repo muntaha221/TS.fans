@@ -5,6 +5,7 @@ import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import Home from './pages/Home';
 import About from './pages/About';
+import Journey from './pages/Journey';
 import Albums from './pages/Albums';
 import AlbumDetails from './pages/AlbumDetails';
 import SongDetails from './pages/SongDetails';
@@ -22,6 +23,7 @@ function App() {
           <main className="flex-grow">
             <Routes>
               <Route path="/" element={<Home />} />
+              <Route path="/journey" element={<Journey />} />
               <Route path="/about" element={<About />} />
               <Route path="/albums" element={<Albums />} />
               <Route path="/albums/:id" element={<AlbumDetails />} />
