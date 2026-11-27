@@ -9,10 +9,10 @@ const Navbar = () => {
   const isActive = (path) => location.pathname === path;
 
   const navLinks = [
-    { to: '/journey', label: 'Her Journey', badge: 'New' },
+    { to: '/journey', label: 'Her Journey' },
     { to: '/albums', label: 'Discography' },
-    { to: '/about', label: 'About' },
-    { to: '/community', label: 'Community' },
+    { to: '/about', label: 'Biography' },
+    { to: '/community', label: 'Registry' },
   ];
 
   return (
@@ -22,57 +22,62 @@ const Navbar = () => {
           <Logo size="md" linkTo="/" />
 
           <div className="hidden md:flex items-center space-x-8">
-            {navLinks.map(link => (
+            {navLinks.map((link) => (
               <Link
                 key={link.to}
                 to={link.to}
-                className={`relative font-bold text-sm transition-all hover:-translate-y-0.5 flex items-center gap-1.5 ${
-                  isActive(link.to) 
-                    ? 'text-violet-400' 
-                    : 'text-slate-400 hover:text-violet-300'
+                className={`relative font-semibold text-xs uppercase tracking-[0.18em] transition-colors duration-300 py-1 ${
+                  isActive(link.to)
+                    ? 'text-white'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <span>{link.label}</span>
-                {link.badge && (
-                  <span className="px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider rounded-full bg-violet-600/30 text-violet-300 border border-violet-500/30 animate-pulse">
-                    {link.badge}
-                  </span>
-                )}
                 {isActive(link.to) && (
-                  <span className="absolute -bottom-1.5 left-0 right-0 h-[2px] bg-gradient-to-r from-violet-500 to-blue-500 rounded-full"></span>
+                  <span className="absolute -bottom-1 left-0 right-0 h-[1.5px] bg-gradient-to-r from-[#e6dec8] via-[#b8a9f5] to-[#7dd3fc] rounded-full" />
                 )}
               </Link>
             ))}
           </div>
 
           <div className="md:hidden flex items-center">
-            <button onClick={() => setIsMenuOpen(!isMenuOpen)} className="text-white focus:outline-none p-2 bg-white/5 rounded-xl border border-white/[0.06]">
-              <span className="text-xl">{isMenuOpen ? '✕' : '☰'}</span>
+            <button
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label="Toggle navigation menu"
+              className="text-white focus:outline-none p-2.5 rounded-xl water-surface-clear"
+            >
+              {isMenuOpen ? (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              ) : (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M4 12h16M4 17h16" />
+                </svg>
+              )}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Mobile Menu */}
+      {/* Mobile Drawer */}
       {isMenuOpen && (
-        <div className="md:hidden bg-[#0a0a0a]/98 backdrop-blur-2xl border-b border-white/[0.04] shadow-2xl">
-          <div className="px-4 pt-2 pb-6 space-y-2">
-            {navLinks.map(link => (
+        <div className="md:hidden bg-[#06060a]/95 backdrop-blur-2xl border-b border-white/[0.08] shadow-2xl">
+          <div className="px-4 pt-3 pb-6 space-y-2">
+            {navLinks.map((link) => (
               <Link
                 key={link.to}
                 to={link.to}
                 onClick={() => setIsMenuOpen(false)}
-                className={`flex items-center justify-between px-4 py-3 rounded-xl text-base font-bold transition-all ${
+                className={`flex items-center justify-between px-4 py-3.5 rounded-xl text-xs uppercase tracking-[0.2em] font-semibold transition-all ${
                   isActive(link.to)
-                    ? 'bg-violet-600/20 text-violet-400 border border-violet-500/20'
-                    : 'text-slate-300 hover:bg-white/5 border border-transparent'
+                    ? 'water-surface-clear text-white'
+                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-white'
                 }`}
               >
                 <span>{link.label}</span>
-                {link.badge && (
-                  <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full bg-violet-600/30 text-violet-300 border border-violet-500/30">
-                    {link.badge}
-                  </span>
+                {isActive(link.to) && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#e6dec8]" />
                 )}
               </Link>
             ))}

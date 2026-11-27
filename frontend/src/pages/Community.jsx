@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import api from '../api';
 import toast from 'react-hot-toast';
 import gsap from 'gsap';
@@ -9,10 +9,11 @@ const Community = () => {
   const [loading, setLoading] = useState(true);
   const [formData, setFormData] = useState({ nickname: '', favoriteEra: '', message: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const containerRef = useRef(null);
 
   const eras = [
-    "Taylor Swift (Debut)", "Fearless", "Speak Now", "Red", "1989",
-    "reputation", "Lover", "folklore", "evermore", "Midnights", "The Tortured Poets Department", "Life of a Showgirl"
+    'Taylor Swift (Debut)', 'Fearless', 'Speak Now', 'Red', '1989',
+    'reputation', 'Lover', 'folklore', 'evermore', 'Midnights', 'The Tortured Poets Department', 'Life of a Showgirl'
   ];
 
   useEffect(() => {
@@ -20,23 +21,25 @@ const Community = () => {
   }, []);
 
   useGSAP(() => {
-    if (!loading) {
-      gsap.from(".community-card", {
+    gsap.from('.community-header > *', {
+      opacity: 0,
+      y: 26,
+      stagger: 0.12,
+      duration: 0.9,
+      ease: 'power3.out',
+    });
+
+    if (!loading && fans.length > 0) {
+      gsap.from('.community-card', {
         opacity: 0,
-        y: 20,
-        stagger: 0.1,
-        duration: 0.8,
-        ease: "power2.out"
+        y: 24,
+        stagger: 0.08,
+        duration: 0.7,
+        ease: 'power3.out',
+        clearProps: 'transform',
       });
     }
-    gsap.from(".community-header > *", {
-      opacity: 0,
-      y: 30,
-      stagger: 0.15,
-      duration: 1,
-      ease: "power2.out"
-    });
-  }, [loading]);
+  }, { scope: containerRef, dependencies: [loading, fans.length] });
 
   const fetchFans = async () => {
     try {
@@ -60,80 +63,75 @@ const Community = () => {
       const res = await api.post('/fans', formData);
       setFans([res.data, ...fans]);
       setFormData({ nickname: '', favoriteEra: '', message: '' });
-      toast.success("Welcome to the Anthology.", {
-        style: { borderRadius: '1rem', background: '#0a0a0a', color: '#fff', border: '1px solid rgba(124,58,237,0.2)' }
-      });
+      toast.success('Signature recorded in the Anthology');
     } catch (error) {
-      toast.error("Could not sign the wall.");
+      toast.error('Could not sign the registry.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getGradient = (index) => {
-    const gradients = [
-      "from-violet-600/10 to-blue-600/10",
-      "from-blue-600/10 to-indigo-600/10",
-      "from-indigo-600/10 to-violet-600/10",
-      "from-slate-700/20 to-slate-800/20",
-      "from-violet-600/10 to-indigo-600/10"
-    ];
-    return gradients[index % gradients.length];
-  };
-
   return (
-    <div className="container mx-auto px-4 sm:px-6 py-12 sm:py-20 min-h-screen">
-
-      <div className="text-center mb-12 sm:mb-20 community-header">
-        <div className="inline-block px-3 py-1 rounded-full bg-violet-600/10 border border-violet-500/20 text-violet-400 text-[10px] font-black uppercase tracking-[0.3em] mb-4 sm:mb-6">
-          Global Connection
+    <div ref={containerRef} className="container mx-auto px-4 sm:px-6 lg:px-12 py-12 sm:py-20 min-h-screen">
+      <div className="text-center mb-14 sm:mb-20 community-header">
+        <div className="inline-block px-3.5 py-1 rounded-full water-surface-clear text-[#e6dec8] text-[10px] font-semibold uppercase tracking-[0.3em] mb-5">
+          Global Registry
         </div>
-        <h1 className="text-4xl sm:text-6xl md:text-8xl font-black text-white mb-4 sm:mb-6 tracking-tighter leading-none">
-          The Swiftie Network
+        <h1 className="text-4xl sm:text-6xl md:text-8xl font-black text-white mb-5 tracking-tight leading-none">
+          The Swiftie <span className="font-serif italic font-normal text-[#e6dec8]">Network</span>
         </h1>
-        <p className="text-base sm:text-xl md:text-2xl text-slate-500 font-medium max-w-2xl mx-auto leading-relaxed">
-          Leave your mark. Share your story. Connect with the most passionate community in music history.
+        <p className="text-sm sm:text-lg text-slate-400 font-light max-w-2xl mx-auto leading-relaxed">
+          Leave your signature in the archive, name your defining era, and connect with listeners worldwide.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 sm:gap-16">
-
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 sm:gap-12">
         <div className="lg:col-span-1">
-          <div className="glass-card p-6 sm:p-10 border border-white/[0.04] lg:sticky lg:top-32">
-            <h2 className="text-2xl sm:text-3xl font-black text-white mb-6 sm:mb-8 tracking-tight">Join the Registry</h2>
-            <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest ml-1">Identity</label>
+          <div className="water-surface water-caustic rounded-3xl p-6 sm:p-9 lg:sticky lg:top-28">
+            <h2 className="text-2xl sm:text-3xl font-black text-white mb-6 tracking-tight">Sign the Registry</h2>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-[0.2em] ml-1">Identity</label>
                 <input
-                  required type="text" maxLength="25" placeholder="LavenderHaze99"
-                  value={formData.nickname} onChange={e => setFormData({...formData, nickname: e.target.value})}
-                  className="w-full px-4 sm:px-6 py-3 sm:py-4 rounded-xl bg-white/[0.03] border border-white/[0.06] text-white font-bold focus:ring-2 focus:ring-violet-500 outline-none transition-all text-sm"
+                  required
+                  type="text"
+                  maxLength="25"
+                  placeholder="LavenderHaze99"
+                  value={formData.nickname}
+                  onChange={(e) => setFormData({ ...formData, nickname: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.09] text-white font-medium focus:border-[#e6dec8]/60 outline-none transition-colors text-sm"
                 />
               </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest ml-1">Defining Era</label>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-[0.2em] ml-1">Defining Era</label>
                 <select
-                  required value={formData.favoriteEra} onChange={e => setFormData({...formData, favoriteEra: e.target.value})}
-                  className="w-full px-4 sm:px-6 py-3 sm:py-4 rounded-xl bg-white/[0.03] border border-white/[0.06] text-white font-bold focus:ring-2 focus:ring-violet-500 outline-none transition-all appearance-none text-sm"
+                  required
+                  value={formData.favoriteEra}
+                  onChange={(e) => setFormData({ ...formData, favoriteEra: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.09] text-white font-medium focus:border-[#e6dec8]/60 outline-none transition-colors appearance-none text-sm"
                 >
-                  <option value="" disabled className="bg-[#0a0a0a]">Select an Era...</option>
-                  {eras.map((era, i) => <option key={i} value={era} className="bg-[#0a0a0a]">{era}</option>)}
+                  <option value="" disabled className="bg-[#09090d]">Select an Era...</option>
+                  {eras.map((era, i) => <option key={i} value={era} className="bg-[#09090d]">{era}</option>)}
                 </select>
               </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest ml-1">Personal Record</label>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-[0.2em] ml-1">Personal Note</label>
                 <textarea
-                  required maxLength="120" placeholder="Long live all the magic we made..."
-                  value={formData.message} onChange={e => setFormData({...formData, message: e.target.value})}
-                  className="w-full px-4 sm:px-6 py-3 sm:py-4 rounded-xl bg-white/[0.03] border border-white/[0.06] text-white font-bold min-h-[100px] sm:min-h-[140px] focus:ring-2 focus:ring-violet-500 outline-none transition-all resize-none text-sm"
-                ></textarea>
-                <div className="text-right text-[10px] text-slate-600 font-black uppercase tracking-widest pr-2">{formData.message.length}/120</div>
+                  required
+                  maxLength="120"
+                  placeholder="Long live all the magic we made..."
+                  value={formData.message}
+                  onChange={(e) => setFormData({ ...formData, message: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.09] text-white font-medium min-h-[110px] focus:border-[#e6dec8]/60 outline-none transition-colors resize-none text-sm"
+                />
+                <div className="text-right text-[10px] text-slate-500 font-mono pr-1">{formData.message.length}/120</div>
               </div>
               <button
-                type="submit" disabled={isSubmitting}
-                className="w-full py-4 bg-white text-black font-black text-base sm:text-lg rounded-xl hover:bg-violet-600 hover:text-white transition-all shadow-xl active:scale-95 disabled:opacity-30"
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-3.5 bg-[#f5f2eb] text-black font-bold text-xs uppercase tracking-[0.18em] rounded-full hover:bg-[#e6dec8] transition-colors shadow-xl disabled:opacity-40"
               >
-                {isSubmitting ? 'Authenticating...' : 'Sign the Wall'}
+                {isSubmitting ? 'Recording...' : 'Sign Registry'}
               </button>
             </form>
           </div>
@@ -141,37 +139,46 @@ const Community = () => {
 
         <div className="lg:col-span-2">
           {loading ? (
-             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8">
-                {[1,2,3,4].map(n => <div key={n} className="h-36 sm:h-48 bg-white/[0.02] rounded-2xl animate-pulse"></div>)}
-             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {[1, 2, 3, 4].map((n) => <div key={n} className="h-44 water-surface rounded-2xl animate-pulse" />)}
+            </div>
           ) : fans.length === 0 ? (
-            <div className="text-center py-20 sm:py-32 glass-card h-full flex flex-col items-center justify-center">
-              <div className="w-16 h-16 bg-white/[0.03] rounded-full flex items-center justify-center mb-4 border border-white/[0.06]">
-                <span className="text-3xl">🤍</span>
+            <div className="text-center py-24 water-surface rounded-3xl flex flex-col items-center justify-center">
+              <div className="w-14 h-14 rounded-full water-surface-clear flex items-center justify-center mb-4 text-slate-400">
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
+                </svg>
               </div>
-              <h3 className="text-2xl sm:text-3xl font-black text-white mb-3 sm:mb-4">A Blank Space</h3>
-              <p className="text-slate-600 font-bold max-w-xs leading-relaxed text-sm">The wall is completely empty. Write your name and start the legacy.</p>
+              <h3 className="text-2xl font-bold text-white mb-2">A Blank Space</h3>
+              <p className="text-slate-400 max-w-xs leading-relaxed text-sm font-light">
+                No entries yet. Be the first to sign the registry.
+              </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 auto-rows-max">
-              {fans.map((fan, index) => (
-                <div key={fan._id} className={`community-card p-6 sm:p-10 rounded-2xl glass-card border border-white/[0.04] bg-gradient-to-br ${getGradient(index)} backdrop-blur-3xl group transition-all duration-500 hover:scale-[1.02] hover:border-violet-500/20`}>
-                   <div className="flex justify-between items-start mb-4 sm:mb-6">
-                     <div>
-                       <h3 className="text-lg sm:text-2xl font-black text-white mb-1 sm:mb-2 tracking-tight group-hover:text-violet-400 transition-colors">{fan.nickname}</h3>
-                       <span className="inline-block px-3 py-1 bg-white/[0.06] backdrop-blur-md rounded-full text-[10px] font-black uppercase tracking-widest text-slate-400 border border-white/[0.04] shadow-inner">
-                         {fan.favoriteEra}
-                       </span>
-                     </div>
-                   </div>
-                   <p className="text-sm sm:text-lg font-medium leading-relaxed italic text-white/70">
-                     "{fan.message}"
-                   </p>
-                   <div className="mt-5 sm:mt-8 pt-4 sm:pt-6 border-t border-white/[0.04] flex justify-end">
-                      <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest">
-                        {new Date(fan.createdAt).toLocaleDateString()}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 auto-rows-max">
+              {fans.map((fan) => (
+                <div
+                  key={fan._id}
+                  className="community-card p-6 sm:p-8 rounded-2xl water-surface water-caustic group transition-all duration-500 hover:-translate-y-1"
+                >
+                  <div className="flex justify-between items-start mb-4">
+                    <div>
+                      <h3 className="text-lg sm:text-xl font-bold text-white mb-1.5 tracking-tight group-hover:text-[#e6dec8] transition-colors">
+                        {fan.nickname}
+                      </h3>
+                      <span className="inline-block px-3 py-0.5 water-surface-clear rounded-full text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+                        {fan.favoriteEra}
                       </span>
-                   </div>
+                    </div>
+                  </div>
+                  <p className="text-sm sm:text-base font-serif italic leading-relaxed text-white/80">
+                    &ldquo;{fan.message}&rdquo;
+                  </p>
+                  <div className="mt-6 pt-3 border-t border-white/[0.06] flex justify-end">
+                    <span className="text-[10px] font-mono text-slate-500">
+                      {new Date(fan.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

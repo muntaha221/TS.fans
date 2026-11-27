@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { Toaster } from 'react-hot-toast';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import ScrollProgress from './components/ScrollProgress';
 import Home from './pages/Home';
 import About from './pages/About';
 import Journey from './pages/Journey';
@@ -18,7 +19,8 @@ function App() {
   return (
     <PlayerProvider>
       <Router>
-        <div className="flex flex-col min-h-screen transition-colors duration-500">
+        <div className="flex flex-col min-h-screen bg-[#040406] text-slate-200">
+          <ScrollProgress />
           <Navbar />
           <main className="flex-grow">
             <Routes>
@@ -35,16 +37,17 @@ function App() {
           <Footer />
           <MusicPlayer />
         </div>
-        <Toaster 
+        <Toaster
           position="bottom-right"
           toastOptions={{
             style: {
-              background: '#0f172a',
-              color: '#fff',
-              border: '1px solid rgba(236,72,153,0.2)',
+              background: 'rgba(10, 10, 16, 0.92)',
+              color: '#f8fafc',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
               borderRadius: '1rem',
-              backdropFilter: 'blur(10px)'
-            }
+              backdropFilter: 'blur(16px)',
+              fontSize: '13px',
+            },
           }}
         />
       </Router>

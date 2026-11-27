@@ -1,194 +1,275 @@
 import React, { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
 import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
 import { SWIFT_QUOTES, ICONIC_SPEECHES } from '../data/journeyData';
 
-const QuotesVault = ({ showSpeeches = true, title = "Her Words & Wisdom" }) => {
+gsap.registerPlugin(ScrollTrigger);
+
+const QuotesVault = ({ title = "Spoken Words & Literary Archive" }) => {
   const [activeTab, setActiveTab] = useState('all');
-  const [selectedQuote, setSelectedQuote] = useState(null);
+  const [selectedQuote, setSelectedQuote] = useState(SWIFT_QUOTES[0]);
+  const [copiedId, setCopiedId] = useState(null);
   const containerRef = useRef(null);
   const cardGridRef = useRef(null);
+  const dispatchRef = useRef(null);
 
-  const categories = ['all', 'Inspiration', 'Resilience', 'Empowerment', 'Passion', 'Wisdom', 'speeches'];
+  const categories = ['all', 'Inspiration', 'Resilience', 'Empowerment', 'Passion', 'Wisdom', 'Kindness', 'speeches'];
 
-  const filteredQuotes = activeTab === 'all'
-    ? SWIFT_QUOTES
-    : activeTab === 'speeches'
-    ? []
-    : SWIFT_QUOTES.filter(q => q.category.toLowerCase() === activeTab.toLowerCase());
+  const filteredQuotes =
+    activeTab === 'all'
+      ? SWIFT_QUOTES
+      : activeTab === 'speeches'
+      ? []
+      : SWIFT_QUOTES.filter((q) => q.category.toLowerCase() === activeTab.toLowerCase());
 
   useGSAP(() => {
     if (cardGridRef.current) {
-      gsap.fromTo(".quote-card-item",
-        { opacity: 0, y: 20, scale: 0.96 },
-        { opacity: 1, y: 0, scale: 1, duration: 0.5, stagger: 0.06, ease: "power2.out" }
+      gsap.fromTo(
+        '.quote-card-item',
+        { opacity: 0, y: 24 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.65,
+          stagger: 0.05,
+          ease: 'power3.out',
+          clearProps: 'transform',
+        }
       );
     }
-  }, [activeTab]);
+  }, { scope: containerRef, dependencies: [activeTab] });
 
-  const copyToClipboard = (text, author = "Taylor Swift") => {
+  const copyToClipboard = (text, author = 'Taylor Swift', id = 'dispatch') => {
     const fullText = `"${text}" — ${author}`;
     navigator.clipboard.writeText(fullText);
-    toast.success("Quote copied to clipboard! ✨", {
-      icon: '💜',
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1800);
+    toast.success('Excerpt copied to clipboard', {
       style: {
-        background: '#0d0d14',
-        color: '#fff',
-        border: '1px solid rgba(168, 85, 247, 0.4)'
-      }
+        background: 'rgba(10, 10, 16, 0.92)',
+        color: '#f8fafc',
+        border: '1px solid rgba(255, 255, 255, 0.14)',
+        backdropFilter: 'blur(16px)',
+        fontSize: '13px',
+      },
     });
   };
 
   const pickRandomQuote = () => {
-    const random = SWIFT_QUOTES[Math.floor(Math.random() * SWIFT_QUOTES.length)];
-    setSelectedQuote(random);
-    gsap.fromTo(".featured-random-card",
-      { scale: 0.95, opacity: 0.6 },
-      { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.8)" }
-    );
+    const pool = SWIFT_QUOTES.filter((q) => q.text !== selectedQuote?.text);
+    const next = pool[Math.floor(Math.random() * pool.length)] || SWIFT_QUOTES[0];
+    setSelectedQuote(next);
+    if (dispatchRef.current) {
+      gsap.fromTo(
+        dispatchRef.current,
+        { opacity: 0.35, y: 10 },
+        { opacity: 1, y: 0, duration: 0.55, ease: 'power3.out' }
+      );
+    }
   };
 
   return (
-    <div ref={containerRef} className="w-full my-12">
-      <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 gap-4">
+    <div ref={containerRef} className="w-full">
+      {/* Section Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-6">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 text-xs font-bold uppercase tracking-wider mb-3">
-            <span>✨</span>
-            <span>The Manuscript of Quotes</span>
+          <div className="flex items-center gap-3 mb-3">
+            <span className="w-8 h-[1px] bg-[#e6dec8]/60" />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#e6dec8]/90">
+              Literary Archive &amp; Addresses
+            </span>
           </div>
-          <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight">
+          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
             {title}
           </h2>
-          <p className="text-slate-400 text-sm sm:text-base mt-2 max-w-xl">
-            Words that healed broken hearts, defined generational courage, and inspired millions worldwide.
+          <p className="text-slate-400 text-sm sm:text-base mt-3 max-w-xl font-light leading-relaxed">
+            Commencement addresses, Grammy reflections, and enduring lines on artistry, ownership, and courage.
           </p>
         </div>
 
-        {/* Random Inspiration Button */}
         <button
           onClick={pickRandomQuote}
-          className="px-5 py-2.5 rounded-full bg-gradient-to-r from-violet-600/30 to-blue-600/30 hover:from-violet-600 hover:to-blue-600 border border-violet-500/30 text-white font-bold text-xs sm:text-sm transition-all duration-300 hover:scale-105 active:scale-95 flex items-center gap-2 shadow-lg w-fit"
+          className="water-surface-clear water-caustic px-5 py-2.5 rounded-full text-xs font-semibold uppercase tracking-widest text-white hover:border-white/30 transition-all flex items-center gap-2.5 w-fit"
         >
-          <span>🎲</span>
-          <span>Inspire Me</span>
+          <svg className="w-3.5 h-3.5 text-[#e6dec8]" fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <span>Cycle Curated Quote</span>
         </button>
       </div>
 
-      {/* Featured Random Quote if triggered */}
-      {selectedQuote && (
-        <div className="featured-random-card mb-8 p-6 sm:p-8 rounded-3xl glass-water border-violet-500/30 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-violet-600/10 blur-[80px] rounded-full pointer-events-none"></div>
-          <div className="flex items-center justify-between text-xs text-violet-300 font-bold uppercase tracking-widest mb-3">
-            <span>Featured Wisdom • {selectedQuote.era} ({selectedQuote.year})</span>
-            <button 
-              onClick={() => setSelectedQuote(null)}
-              className="text-slate-400 hover:text-white"
-            >
-              ✕
-            </button>
-          </div>
-          <p className="text-lg sm:text-2xl font-serif italic text-white leading-relaxed">
-            "{selectedQuote.text}"
-          </p>
-          <div className="mt-4 flex items-center justify-between">
-            <span className="text-xs text-slate-400 font-mono">Category: {selectedQuote.category}</span>
-            <button
-              onClick={() => copyToClipboard(selectedQuote.text)}
-              className="text-xs font-bold text-violet-300 hover:text-white flex items-center gap-1.5 transition-colors"
-            >
-              <span>Copy</span>
-              <span>📋</span>
-            </button>
+      {/* Featured Editorial Dispatch Spotlight */}
+      {selectedQuote && activeTab !== 'speeches' && (
+        <div
+          ref={dispatchRef}
+          className="mb-10 p-6 sm:p-10 rounded-3xl water-surface water-caustic relative overflow-hidden"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-4 max-w-3xl">
+              <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
+                <span className="text-[#e6dec8]">Selected Excerpt</span>
+                <span className="w-1 h-1 rounded-full bg-white/30" />
+                <span>{selectedQuote.era}</span>
+                <span className="w-1 h-1 rounded-full bg-white/30" />
+                <span>{selectedQuote.year}</span>
+              </div>
+              <blockquote className="text-xl sm:text-3xl font-serif italic text-white leading-snug">
+                &ldquo;{selectedQuote.text}&rdquo;
+              </blockquote>
+            </div>
+
+            <div className="flex items-center gap-3 flex-shrink-0">
+              <button
+                onClick={() => copyToClipboard(selectedQuote.text, `Taylor Swift, ${selectedQuote.era}`, 'dispatch')}
+                className="px-5 py-2.5 rounded-full bg-white text-black font-bold text-xs tracking-wider uppercase hover:bg-[#e6dec8] transition-colors flex items-center gap-2"
+              >
+                {copiedId === 'dispatch' ? (
+                  <>
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                    </svg>
+                    <span>Copy Excerpt</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Category Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-6 hide-scrollbar">
-        {categories.map(cat => (
+      {/* Filter Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-8 hide-scrollbar">
+        {categories.map((cat) => (
           <button
             key={cat}
             onClick={() => setActiveTab(cat)}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold capitalize transition-all whitespace-nowrap border ${
+            className={`px-4 py-2 rounded-full text-xs font-semibold tracking-wide capitalize transition-all whitespace-nowrap border ${
               activeTab === cat
-                ? 'bg-violet-600 text-white border-violet-500 shadow-[0_0_20px_rgba(124,58,237,0.3)] scale-105'
-                : 'bg-white/[0.03] text-slate-400 border-white/[0.06] hover:bg-white/10 hover:text-white'
+                ? 'bg-white text-black border-white shadow-lg'
+                : 'bg-white/[0.03] text-slate-400 border-white/[0.08] hover:bg-white/[0.08] hover:text-white'
             }`}
           >
-            {cat === 'speeches' ? '🎤 Historic Speeches' : cat}
+            {cat === 'speeches' ? 'Historic Speeches' : cat === 'all' ? 'All Entries' : cat}
           </button>
         ))}
       </div>
 
       {/* Speeches View */}
       {activeTab === 'speeches' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {ICONIC_SPEECHES.map(sp => (
-            <div 
+        <div ref={cardGridRef} className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {ICONIC_SPEECHES.map((sp) => (
+            <article
               key={sp.id}
-              className="p-6 sm:p-8 rounded-3xl glass-water border-white/10 hover:border-violet-500/40 transition-all duration-500 group flex flex-col justify-between"
+              className="quote-card-item rounded-3xl water-surface water-caustic overflow-hidden group flex flex-col justify-between"
             >
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <span className="px-3 py-1 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/30 text-[10px] sm:text-xs font-black uppercase tracking-wider">
-                    {sp.badge} • {sp.year}
+              <div className="relative h-48 overflow-hidden border-b border-white/[0.06]">
+                <img
+                  src={sp.image}
+                  alt={sp.title}
+                  loading="lazy"
+                  onError={(e) => { e.currentTarget.src = '/hero.jpg'; }}
+                  className="w-full h-full object-cover opacity-75 group-hover:scale-105 group-hover:opacity-90 transition-all duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#06060a] via-[#06060a]/40 to-transparent" />
+                <div className="absolute bottom-4 left-6 right-6 flex items-center justify-between">
+                  <span className="px-3 py-1 rounded-full water-surface-clear text-[10px] font-semibold uppercase tracking-[0.2em] text-[#e6dec8]">
+                    {sp.badge} &bull; {sp.year}
                   </span>
                   <button
-                    onClick={() => copyToClipboard(sp.quote, `${sp.title} (${sp.year})`)}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white transition-all text-xs"
-                    title="Copy speech quote"
+                    onClick={() => copyToClipboard(sp.quote, `${sp.title} (${sp.year})`, sp.id)}
+                    className="p-2 rounded-full water-surface-clear text-slate-200 hover:text-white transition-colors"
+                    title="Copy speech excerpt"
                   >
-                    📋
+                    {copiedId === sp.id ? (
+                      <svg className="w-3.5 h-3.5 text-emerald-300" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                    ) : (
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                      </svg>
+                    )}
                   </button>
                 </div>
-
-                <h3 className="text-xl sm:text-2xl font-black text-white group-hover:text-violet-300 transition-colors mb-1">
-                  {sp.title}
-                </h3>
-                <p className="text-xs text-slate-500 font-medium mb-4">{sp.event}</p>
-
-                <blockquote className="border-l-2 border-violet-500 pl-4 py-1 my-3 text-base sm:text-lg font-serif italic text-slate-200">
-                  "{sp.quote}"
-                </blockquote>
-
-                <p className="text-xs sm:text-sm text-slate-400 leading-relaxed font-light mt-3">
-                  {sp.excerpt}
-                </p>
               </div>
-            </div>
+
+              <div className="p-6 sm:p-8 flex-grow flex flex-col justify-between space-y-4">
+                <div>
+                  <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight mb-1">
+                    {sp.title}
+                  </h3>
+                  <p className="text-xs text-slate-400 font-medium tracking-wide">{sp.event}</p>
+
+                  <blockquote className="border-l border-[#e6dec8]/50 pl-4 py-1 my-4 text-base sm:text-lg font-serif italic text-white/95 leading-relaxed">
+                    &ldquo;{sp.quote}&rdquo;
+                  </blockquote>
+
+                  <p className="text-xs sm:text-sm text-slate-400 leading-relaxed font-light">
+                    {sp.excerpt}
+                  </p>
+                </div>
+              </div>
+            </article>
           ))}
         </div>
       ) : (
-        /* Regular Quotes Grid */
-        <div ref={cardGridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {filteredQuotes.map((q, idx) => (
-            <div
-              key={idx}
-              className="quote-card-item p-5 rounded-2xl glass-water border-white/[0.06] hover:border-violet-500/30 transition-all duration-300 flex flex-col justify-between group hover:-translate-y-1"
-            >
-              <div>
-                <div className="flex items-center justify-between text-[11px] text-slate-500 mb-3 font-semibold">
-                  <span className="text-violet-400/90">{q.era}</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.04] text-[10px] text-slate-400">{q.category}</span>
+        /* Literary Quotes Grid */
+        <div ref={cardGridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+          {filteredQuotes.map((q, idx) => {
+            const qId = `quote-${idx}`;
+            return (
+              <div
+                key={qId}
+                className="quote-card-item p-6 rounded-2xl water-surface water-caustic flex flex-col justify-between group hover:-translate-y-1 transition-transform duration-500"
+              >
+                <div>
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.2em] mb-4">
+                    <span className="text-[#e6dec8]">{q.era}</span>
+                    <span className="text-slate-500">{q.category}</span>
+                  </div>
+                  <p className="text-sm sm:text-[15px] font-serif italic text-slate-100 leading-relaxed">
+                    &ldquo;{q.text}&rdquo;
+                  </p>
                 </div>
-                <p className="text-sm font-serif italic text-slate-200 leading-relaxed">
-                  "{q.text}"
-                </p>
-              </div>
 
-              <div className="mt-4 pt-3 border-t border-white/[0.05] flex items-center justify-between text-xs">
-                <span className="text-[10px] text-slate-500">{q.year}</span>
-                <button
-                  onClick={() => copyToClipboard(q.text, `Taylor Swift, ${q.era}`)}
-                  className="opacity-60 group-hover:opacity-100 text-slate-400 hover:text-violet-300 transition-opacity flex items-center gap-1 text-[11px]"
-                >
-                  <span>Copy</span>
-                  <span>📋</span>
-                </button>
+                <div className="mt-6 pt-3 border-t border-white/[0.06] flex items-center justify-between">
+                  <span className="text-[11px] font-mono text-slate-500">{q.year}</span>
+                  <button
+                    onClick={() => copyToClipboard(q.text, `Taylor Swift, ${q.era}`, qId)}
+                    className="text-slate-400 hover:text-white transition-colors flex items-center gap-1.5 text-[11px] font-medium"
+                  >
+                    {copiedId === qId ? (
+                      <>
+                        <svg className="w-3.5 h-3.5 text-emerald-300" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        <span className="text-emerald-300">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+                          <rect x="9" y="9" width="13" height="13" rx="2" />
+                          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                        </svg>
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
