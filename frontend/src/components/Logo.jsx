@@ -71,6 +71,7 @@ const Logo = ({ size = 'md', linkTo = '/' }) => {
     <Link
       to={linkTo}
       ref={logoRef}
+      onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       style={{ perspective: '600px' }}

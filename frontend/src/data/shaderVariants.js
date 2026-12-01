@@ -1,62 +1,62 @@
 export const SHADER_VARIANTS = {
   pearl: {
     id: 'pearl',
-    label: 'Twilight Pearl',
-    subtitle: 'Luminous Indigo Silk & Champagne Caustics',
-    bgColor: [0.095, 0.12, 0.225],  // Lighter twilight indigo (#181f39)
-    colorA: [0.56, 0.52, 0.98],    // Vivid iridescent lavender
-    colorB: [0.38, 0.84, 0.99],    // Luminous sky cyan
-    colorC: [0.97, 0.90, 0.76],    // Champagne pearl highlight
-    turbulence: 1.45,
-    waveScale: 2.1,
-    caustic: 0.75,
-    prism: 0.55,
-    glow: 1.15,
-    speed: 1.0,
+    label: 'Obsidian Water',
+    subtitle: 'Deep Obsidian & Moonlit Caustics',
+    bgColor: [0.014, 0.016, 0.028], // True sleek dark (#040408)
+    colorA: [0.16, 0.14, 0.36],    // Subtle nocturnal indigo
+    colorB: [0.10, 0.25, 0.38],    // Deep slate cyan
+    colorC: [0.44, 0.40, 0.34],    // Muted champagne sheen
+    turbulence: 1.3,
+    waveScale: 2.2,
+    caustic: 0.85,
+    prism: 0.28,
+    glow: 0.52,
+    speed: 0.9,
   },
   aurora: {
     id: 'aurora',
-    label: 'Iridescent Silk',
-    subtitle: 'Violet Mist & Rose Quartz Ribbons',
-    bgColor: [0.115, 0.095, 0.235], // Luminous twilight plum
-    colorA: [0.76, 0.48, 0.99],    // Electric lavender
-    colorB: [0.98, 0.56, 0.82],    // Rose quartz silk
-    colorC: [0.54, 0.88, 1.0],     // Ice aurora crest
-    turbulence: 1.85,
-    waveScale: 1.75,
-    caustic: 0.45,
-    prism: 0.8,
-    glow: 1.25,
-    speed: 1.25,
+    label: 'Midnight Violet',
+    subtitle: 'Dark Obsidian & Violet Silk',
+    bgColor: [0.018, 0.014, 0.030],
+    colorA: [0.24, 0.14, 0.40],
+    colorB: [0.28, 0.14, 0.28],
+    colorC: [0.16, 0.28, 0.42],
+    turbulence: 1.55,
+    waveScale: 1.9,
+    caustic: 0.6,
+    prism: 0.35,
+    glow: 0.55,
+    speed: 1.0,
   },
   caustic: {
     id: 'caustic',
-    label: 'Ocean Caustics',
-    subtitle: 'Refractive Water & Crystal Waves',
-    bgColor: [0.075, 0.135, 0.245], // Luminous oceanic sapphire
-    colorA: [0.22, 0.78, 0.98],    // Cerulean water
-    colorB: [0.68, 0.94, 1.0],     // Bright aqua refraction
-    colorC: [0.72, 0.65, 1.0],     // Moonlit periwinkle
-    turbulence: 2.05,
-    waveScale: 2.75,
-    caustic: 1.35,
-    prism: 0.7,
-    glow: 1.2,
-    speed: 1.15,
+    label: 'Deep Tide',
+    subtitle: 'Dark Water & Quiet Ripples',
+    bgColor: [0.012, 0.020, 0.034],
+    colorA: [0.08, 0.24, 0.38],
+    colorB: [0.16, 0.36, 0.48],
+    colorC: [0.22, 0.20, 0.42],
+    turbulence: 1.7,
+    waveScale: 2.6,
+    caustic: 1.15,
+    prism: 0.32,
+    glow: 0.56,
+    speed: 1.0,
   },
   champagne: {
     id: 'champagne',
-    label: 'Golden Velvet',
-    subtitle: 'Warm Stage Glow & Amber Silk',
-    bgColor: [0.135, 0.105, 0.195], // Lighter warm evening velvet
-    colorA: [0.97, 0.78, 0.52],    // Warm gold rush
-    colorB: [0.92, 0.54, 0.74],    // Dusty rose spotlight
-    colorC: [0.74, 0.68, 1.0],     // Stage amethyst
-    turbulence: 1.3,
-    waveScale: 1.95,
-    caustic: 0.65,
-    prism: 0.5,
-    glow: 1.22,
-    speed: 0.95,
+    label: 'Nocturne Gold',
+    subtitle: 'Dark Stage & Subtle Amber',
+    bgColor: [0.022, 0.016, 0.024],
+    colorA: [0.36, 0.28, 0.18],
+    colorB: [0.28, 0.15, 0.24],
+    colorC: [0.24, 0.20, 0.38],
+    turbulence: 1.2,
+    waveScale: 2.0,
+    caustic: 0.72,
+    prism: 0.24,
+    glow: 0.54,
+    speed: 0.85,
   },
 };

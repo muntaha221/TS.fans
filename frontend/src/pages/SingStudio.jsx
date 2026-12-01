@@ -88,12 +88,14 @@ const SingStudio = () => {
   const [activeLineIdx, setActiveLineIdx] = useState(0);
   const [lineProgress, setLineProgress] = useState(0); // 0..100
   const [vocalScore, setVocalScore] = useState(0);
+  const [syncScore, setSyncScore] = useState(0);
 
   // Mic & recording state
   const [micReady, setMicReady] = useState(false);
   const [micError, setMicError] = useState('');
   const [monitorMic, setMonitorMic] = useState(false);
-  const [recordedUrl, setRecordedUrl] = useState(null);
+  const [recordedVoiceUrl, setRecordedVoiceUrl] = useState(null);
+  const [recordedMixUrl, setRecordedMixUrl] = useState(null);
 
   const pageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -102,14 +104,15 @@ const SingStudio = () => {
 
   // Audio / Mic refs
   const micStreamRef = useRef(null);
-  const micCtxRef = useRef(null);
   const analyserRef = useRef(null);
-  const monitorGainRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
-  const recordedChunksRef = useRef([]);
-  const guideAudioRef = useRef(null);
+  const voiceRecorderRef = useRef(null);
+  const mixRecorderRef = useRef(null);
+  const voiceChunksRef = useRef([]);
+  const mixChunksRef = useRef([]);
   const visualizerRafRef = useRef(null);
   const vocalEnergyAccRef = useRef({ samples: 0, activeSamples: 0 });
+  const lineSyncRef = useRef({});
+  const activeLineIdxRef = useRef(0);
 
   const filteredSongs = useMemo(() => {
     return allSongs.filter((song) => {
@@ -141,20 +144,23 @@ const SingStudio = () => {
     return flat;
   }, [paragraphs, selectedIndices]);
 
+  // Keep activeLineIdxRef in sync for 60fps analyzer loop
+  useEffect(() => {
+    activeLineIdxRef.current = activeLineIdx;
+  }, [activeLineIdx]);
+
   // Cleanup everything on unmount
   const stopAudioEngines = useCallback(() => {
     karaokeAudioEngine.stop();
-    if (guideAudioRef.current) {
-      guideAudioRef.current.pause();
-      guideAudioRef.current.currentTime = 0;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // ignore stop race
+    [voiceRecorderRef.current, mixRecorderRef.current].forEach((rec) => {
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {
+          // ignore stop race
+        }
       }
-    }
+    });
   }, []);
 
   useEffect(() => {
@@ -163,9 +169,6 @@ const SingStudio = () => {
       if (visualizerRafRef.current) cancelAnimationFrame(visualizerRafRef.current);
       if (micStreamRef.current) {
         micStreamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      if (micCtxRef.current) {
-        micCtxRef.current.close().catch(() => {});
       }
     };
   }, [stopAudioEngines]);
@@ -180,7 +183,11 @@ const SingStudio = () => {
     setCountdown(null);
     setActiveLineIdx(0);
     setLineProgress(0);
-    setRecordedUrl((prev) => {
+    setRecordedVoiceUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setRecordedMixUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
@@ -215,23 +222,18 @@ const SingStudio = () => {
     );
   }, { scope: pageRef });
 
-  // Sync backing volume dynamically
+  // Sync backing volume & vocal-cut mode dynamically
   useEffect(() => {
     karaokeAudioEngine.setVolume(backingVolume);
-    if (guideAudioRef.current) {
-      guideAudioRef.current.volume = Math.min(backingVolume * 0.65, 1);
-    }
   }, [backingVolume]);
+
+  useEffect(() => {
+    karaokeAudioEngine.setVocalCut(backingMode === 'instrumental');
+  }, [backingMode]);
 
   // Sync mic speaker monitoring gain
   useEffect(() => {
-    if (monitorGainRef.current && micCtxRef.current) {
-      monitorGainRef.current.gain.setTargetAtTime(
-        monitorMic ? 0.85 : 0.0,
-        micCtxRef.current.currentTime,
-        0.04
-      );
-    }
+    karaokeAudioEngine.setMonitor(monitorMic);
   }, [monitorMic]);
 
   // Live 60fps Vocal Visualizer Loop
@@ -286,7 +288,15 @@ const SingStudio = () => {
       if (sessionState === 'singing' && freqData) {
         const avg = energySum / bars;
         vocalEnergyAccRef.current.samples += 1;
-        if (avg > 18) vocalEnergyAccRef.current.activeSamples += 1;
+        const lineKey = activeLineIdxRef.current;
+        if (!lineSyncRef.current[lineKey]) {
+          lineSyncRef.current[lineKey] = { total: 0, hits: 0 };
+        }
+        lineSyncRef.current[lineKey].total += 1;
+        if (avg > 14) {
+          vocalEnergyAccRef.current.activeSamples += 1;
+          lineSyncRef.current[lineKey].hits += 1;
+        }
       }
 
       visualizerRafRef.current = requestAnimationFrame(draw);
@@ -315,23 +325,8 @@ const SingStudio = () => {
       });
       micStreamRef.current = stream;
 
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
-      micCtxRef.current = ctx;
-
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.78;
+      const { analyser } = karaokeAudioEngine.attachMicrophone(stream, monitorMic);
       analyserRef.current = analyser;
-
-      const monGain = ctx.createGain();
-      monGain.gain.value = monitorMic ? 0.85 : 0.0;
-      monitorGainRef.current = monGain;
-
-      source.connect(analyser);
-      analyser.connect(monGain);
-      monGain.connect(ctx.destination);
 
       setMicReady(true);
       setMicError('');
@@ -344,51 +339,23 @@ const SingStudio = () => {
     }
   };
 
-  // Start guide audio preview (from song previewUrl or iTunes fallback)
-  const startGuideAudio = async () => {
-    if (!selectedSong) return;
-    let url = selectedSong.previewUrl;
-
-    if (!url) {
-      try {
-        const cleanTitle = selectedSong.title
-          .replace(/\(Taylor's Version\)/gi, '')
-          .replace(/\(From The Vault\)/gi, '')
-          .trim();
-        const res = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(`Taylor Swift ${cleanTitle}`)}&entity=song&limit=1`
-        );
-        const data = await res.json();
-        url = data?.results?.[0]?.previewUrl || null;
-      } catch {
-        url = null;
-      }
-    }
-
-    if (url) {
-      if (!guideAudioRef.current) {
-        guideAudioRef.current = new Audio();
-      }
-      guideAudioRef.current.src = url;
-      guideAudioRef.current.loop = true;
-      guideAudioRef.current.volume = Math.min(backingVolume * 0.55, 1);
-      guideAudioRef.current.play().catch(() => {});
-    } else {
-      // Fall back cleanly to clean instrumental synth if no preview URL found
-      karaokeAudioEngine.start(selectedSong.albumTitle);
-    }
-  };
-
   const beginLiveSinging = async () => {
     if (globalPlaying) {
       toggleGlobalPlay();
     }
 
     vocalEnergyAccRef.current = { samples: 0, activeSamples: 0 };
+    lineSyncRef.current = {};
+    activeLineIdxRef.current = 0;
     setActiveLineIdx(0);
     setLineProgress(0);
     setVocalScore(0);
-    setRecordedUrl((prev) => {
+    setSyncScore(0);
+    setRecordedVoiceUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setRecordedMixUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
@@ -398,38 +365,55 @@ const SingStudio = () => {
       await enableMicrophone();
     }
 
-    // Start MediaRecorder if mic stream available
-    if (micStreamRef.current && typeof MediaRecorder !== 'undefined') {
-      try {
-        recordedChunksRef.current = [];
-        const recorder = new MediaRecorder(micStreamRef.current);
-        recorder.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) {
-            recordedChunksRef.current.push(e.data);
-          }
-        };
-        recorder.onstop = () => {
-          if (recordedChunksRef.current.length > 0) {
-            const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-            const url = URL.createObjectURL(blob);
-            setRecordedUrl(url);
-          }
-        };
-        mediaRecorderRef.current = recorder;
-        recorder.start(250);
-      } catch {
-        // MediaRecorder unsupported on this browser
+    // Record Voice-Only Take + Full Studio Mix (Voice + Exact Backing Music)
+    if (typeof MediaRecorder !== 'undefined') {
+      if (micStreamRef.current) {
+        try {
+          voiceChunksRef.current = [];
+          const voiceRec = new MediaRecorder(micStreamRef.current);
+          voiceRec.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) voiceChunksRef.current.push(e.data);
+          };
+          voiceRec.onstop = () => {
+            if (voiceChunksRef.current.length > 0) {
+              const blob = new Blob(voiceChunksRef.current, { type: voiceRec.mimeType || 'audio/webm' });
+              setRecordedVoiceUrl(URL.createObjectURL(blob));
+            }
+          };
+          voiceRecorderRef.current = voiceRec;
+          voiceRec.start(250);
+        } catch {
+          // voice recorder unsupported
+        }
+      }
+
+      const mixStream = karaokeAudioEngine.getMixStream();
+      if (mixStream) {
+        try {
+          mixChunksRef.current = [];
+          const mixRec = new MediaRecorder(mixStream);
+          mixRec.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) mixChunksRef.current.push(e.data);
+          };
+          mixRec.onstop = () => {
+            if (mixChunksRef.current.length > 0) {
+              const blob = new Blob(mixChunksRef.current, { type: mixRec.mimeType || 'audio/webm' });
+              setRecordedMixUrl(URL.createObjectURL(blob));
+            }
+          };
+          mixRecorderRef.current = mixRec;
+          mixRec.start(250);
+        } catch {
+          // mix recorder unsupported
+        }
       }
     }
 
-    // Launch selected backing music engine
-    if (backingMode === 'instrumental') {
-      karaokeAudioEngine.setVolume(backingVolume);
-      karaokeAudioEngine.start(selectedSong?.albumTitle);
-    } else {
-      karaokeAudioEngine.setVolume(backingVolume * 0.35);
-      karaokeAudioEngine.start(selectedSong?.albumTitle);
-      startGuideAudio();
+    // Launch exact song audio with real-time Web Audio stereo vocal cancellation
+    karaokeAudioEngine.setVolume(backingVolume);
+    const started = await karaokeAudioEngine.start(selectedSong, backingMode === 'instrumental');
+    if (!started) {
+      toast('Audio preview unavailable for this track — singing with lyric teleprompter');
     }
 
     setSessionState('singing');
@@ -475,11 +459,20 @@ const SingStudio = () => {
   const finishSingingSession = useCallback(() => {
     stopAudioEngines();
     const { samples, activeSamples } = vocalEnergyAccRef.current;
-    const ratio = samples > 0 ? activeSamples / samples : 0.72;
-    const score = Math.min(99, Math.max(82, Math.round(80 + ratio * 19)));
-    setVocalScore(score);
+    const ratio = samples > 0 ? activeSamples / samples : 0;
+    const lineEntries = Object.values(lineSyncRef.current);
+    const syncedLines = lineEntries.filter((e) => e.total > 0 && e.hits / e.total >= 0.2).length;
+    const syncRatio = lineEntries.length > 0 ? syncedLines / lineEntries.length : 0;
+
+    if (micReady && samples > 0) {
+      setSyncScore(Math.min(99, Math.max(45, Math.round(52 + syncRatio * 47))));
+      setVocalScore(Math.min(99, Math.max(50, Math.round(55 + ratio * 44))));
+    } else {
+      setSyncScore(0);
+      setVocalScore(0);
+    }
     setSessionState('finished');
-  }, [stopAudioEngines]);
+  }, [stopAudioEngines, micReady]);
 
   // Synchronized Karaoke Line & Sweep Timer while singing
   useEffect(() => {
@@ -554,10 +547,10 @@ const SingStudio = () => {
 
   return (
     <div ref={pageRef} className="relative min-h-screen text-slate-100 pb-28 overflow-x-hidden">
-      <WebGLShaderStage variant="aurora" />
+      <WebGLShaderStage variant="pearl" />
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-[1] pointer-events-none bg-gradient-to-b from-[#13182e]/20 via-transparent to-[#101426]/65"
+        className="fixed inset-0 z-[1] pointer-events-none bg-gradient-to-b from-[#040406]/35 via-transparent to-[#040406]/75"
       />
 
       <div className="relative z-10 container mx-auto px-4 sm:px-6 lg:px-10 pt-8 sm:pt-12">
@@ -746,42 +739,42 @@ const SingStudio = () => {
                   </div>
 
                   {/* Studio Mix & Pace Controls */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-5 items-center">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-5 pt-5 items-center">
                     {/* Backing Track Mode */}
-                    <div>
+                    <div className="md:col-span-6">
                       <span className="block text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-300 mb-2">
                         Background Music Mode
                       </span>
-                      <div className="inline-flex p-1 rounded-full bg-white/[0.06] border border-white/[0.12]">
+                      <div className="inline-flex flex-wrap p-1 rounded-full bg-white/[0.06] border border-white/[0.12]">
                         <button
                           type="button"
                           onClick={() => setBackingMode('instrumental')}
-                          className={`px-3.5 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
                             backingMode === 'instrumental'
-                              ? 'bg-white text-[#101426]'
+                              ? 'bg-white text-[#07080f]'
                               : 'text-slate-300 hover:text-white'
                           }`}
                         >
-                          Pure Backing
+                          Vocals Removed
                         </button>
                         <button
                           type="button"
                           onClick={() => setBackingMode('guide')}
-                          className={`px-3.5 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
                             backingMode === 'guide'
-                              ? 'bg-white text-[#101426]'
+                              ? 'bg-white text-[#07080f]'
                               : 'text-slate-300 hover:text-white'
                           }`}
                         >
-                          + Track Guide
+                          + Original Guide
                         </button>
                       </div>
                     </div>
 
                     {/* Backing Music Volume */}
-                    <div>
+                    <div className="md:col-span-3">
                       <div className="flex justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300 mb-2">
-                        <span>Music Volume</span>
+                        <span>Music Vol</span>
                         <span className="font-mono text-[#f1e8d3]">{Math.round(backingVolume * 100)}%</span>
                       </div>
                       <input
@@ -796,7 +789,7 @@ const SingStudio = () => {
                     </div>
 
                     {/* Lyric Tempo Pace */}
-                    <div>
+                    <div className="md:col-span-3">
                       <span className="block text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-300 mb-2">
                         Lyric Scroll Pace
                       </span>
@@ -833,42 +826,87 @@ const SingStudio = () => {
                   </div>
                 </div>
 
-                {/* POST-SING RECORDING & SCORE CARD */}
+                {/* POST-SING RECORDING & STARMAKER SYNC SCORE CARD */}
                 {sessionState === 'finished' && (
-                  <div className="rounded-3xl water-surface p-6 border border-[#f1e8d3]/35 space-y-4">
+                  <div className="rounded-3xl water-surface p-6 border border-[#f1e8d3]/35 space-y-5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
                         <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#f1e8d3]">
-                          Performance Complete
+                          StarMaker Stage Review
                         </span>
                         <h3 className="text-2xl font-black text-white mt-0.5">
-                          Studio Vocal Score: <span className="text-champagne">{vocalScore}%</span>
+                          {micReady ? (
+                            <>
+                              Rank:{' '}
+                              <span className="text-champagne">
+                                {syncScore >= 92 ? 'SSS' : syncScore >= 82 ? 'S+' : syncScore >= 70 ? 'S' : 'A'}
+                              </span>
+                            </>
+                          ) : (
+                            'Practice Session Complete'
+                          )}
                         </h3>
                       </div>
 
-                      <div className="flex items-center gap-3">
-                        {recordedUrl && (
-                          <a
-                            href={recordedUrl}
-                            download={`${selectedSong.title.replace(/\s+/g, '_')}_take.webm`}
-                            className="px-4 py-2 rounded-full water-surface-clear text-xs font-semibold uppercase tracking-[0.16em] text-white hover:border-white/40"
-                          >
-                            Download Take
-                          </a>
-                        )}
-                      </div>
+                      {micReady && (
+                        <div className="flex items-center gap-3">
+                          <div className="px-4 py-2 rounded-2xl bg-white/[0.06] border border-white/[0.12] text-center">
+                            <div className="text-lg font-black font-mono text-[#7dd3fc]">{syncScore}%</div>
+                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-300">
+                              Lyric Sync
+                            </div>
+                          </div>
+                          <div className="px-4 py-2 rounded-2xl bg-white/[0.06] border border-white/[0.12] text-center">
+                            <div className="text-lg font-black font-mono text-[#f1e8d3]">{vocalScore}%</div>
+                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-300">
+                              Vocal Energy
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    {recordedUrl ? (
-                      <div className="p-4 rounded-2xl bg-[#10152b]/65 border border-white/[0.12]">
-                        <div className="text-xs font-semibold text-slate-200 mb-2">
-                          Play Back Your Singing Voice
-                        </div>
-                        <audio controls src={recordedUrl} className="w-full h-10" />
+                    {recordedMixUrl || recordedVoiceUrl ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {recordedMixUrl && (
+                          <div className="p-4 rounded-2xl bg-[#07080f]/80 border border-white/[0.12] space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-white">
+                                Full Studio Mix (Voice + Music)
+                              </span>
+                              <a
+                                href={recordedMixUrl}
+                                download={`${selectedSong.title.replace(/\s+/g, '_')}_studio_mix.webm`}
+                                className="text-[11px] font-semibold text-[#f1e8d3] hover:text-white underline"
+                              >
+                                Download
+                              </a>
+                            </div>
+                            <audio controls src={recordedMixUrl} className="w-full h-10" />
+                          </div>
+                        )}
+
+                        {recordedVoiceUrl && (
+                          <div className="p-4 rounded-2xl bg-[#07080f]/80 border border-white/[0.12] space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-slate-200">
+                                Your Voice Only
+                              </span>
+                              <a
+                                href={recordedVoiceUrl}
+                                download={`${selectedSong.title.replace(/\s+/g, '_')}_voice.webm`}
+                                className="text-[11px] font-semibold text-[#c4b5fd] hover:text-white underline"
+                              >
+                                Download
+                              </a>
+                            </div>
+                            <audio controls src={recordedVoiceUrl} className="w-full h-10" />
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <p className="text-xs text-slate-300">
-                        Tip: Click &ldquo;Enable Microphone&rdquo; before singing so your voice take can be recorded and played back.
+                        Tip: Enable your microphone before singing to score real-time lyric synchronization, listen to your voice + music mix, and download your recording.
                       </p>
                     )}
                   </div>

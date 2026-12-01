@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import api from '../api';
 import AlbumCard from '../components/AlbumCard';
 import QuotesVault from '../components/QuotesVault';
 import WebGLShaderStage from '../components/WebGLShaderStage';
@@ -8,12 +7,42 @@ import { SHADER_VARIANTS } from '../data/shaderVariants';
 import WebGLImageShader from '../components/WebGLImageShader';
 import { VISUAL_GALLERY, ICONIC_SPEECHES } from '../data/journeyData';
 import { usePlayer } from '../context/PlayerContext';
-import discographyService from '../services/discographyService';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
 
 gsap.registerPlugin(ScrollTrigger);
+
+const FEATURED_ALBUMS = [
+  {
+    _id: 'album_1',
+    title: 'Taylor Swift',
+    releaseDate: '2006-10-24',
+    coverImage: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/be/e1/48/bee148d6-d16c-d8f7-0173-d6cf6d684aa1/08PNDIM00678.rgb.jpg/1000x1000bb.jpg',
+    description: 'The self-titled debut that started it all. A country-pop masterpiece exploring young love and heartbreak.',
+  },
+  {
+    _id: 'album_2',
+    title: "Fearless (Taylor's Version)",
+    releaseDate: '2021-04-09',
+    coverImage: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/c3/d0/1c/c3d01c88-73e7-187e-fd62-e1744de979a6/21UMGIM09915.rgb.jpg/1000x1000bb.jpg',
+    description: 'The first re-recorded album. A celebration of youth, magic, and the courage to be fearless.',
+  },
+  {
+    _id: 'album_3',
+    title: "Speak Now (Taylor's Version)",
+    releaseDate: '2023-07-07',
+    coverImage: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/9f/3c/0a/9f3c0a60-f9e0-a34e-60e5-0be1f182896b/23UMGIM63932.rgb.jpg/1000x1000bb.jpg',
+    description: 'An entirely self-written album. Confessions, open letters, and the electric spark of being young.',
+  },
+  {
+    _id: 'album_4',
+    title: "Red (Taylor's Version)",
+    releaseDate: '2021-11-12',
+    coverImage: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/c6/27/9c/c6279c07-9329-827d-31c4-f5d4c7d99ff4/21UM1IM25046.rgb.jpg/1000x1000bb.jpg',
+    description: "The experimental pop-rock transition. A mosaic of feelings that are all 'Red'.",
+  },
+];
 
 const HERO_SHADER_FRAMES = [
   {
@@ -46,8 +75,6 @@ const SHADER_SWATCHES = {
 const HERO_IMAGES_ONLY = HERO_SHADER_FRAMES.map((f) => f.src);
 
 const Home = () => {
-  const [featuredAlbums, setFeaturedAlbums] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [activeShader, setActiveShader] = useState('pearl');
   const [activeFrameIdx, setActiveFrameIdx] = useState(0);
   const { playSong } = usePlayer();
@@ -55,22 +82,6 @@ const Home = () => {
   const containerRef = useRef(null);
   const heroRef = useRef(null);
   const ribbonRef = useRef(null);
-
-  useEffect(() => {
-    const fetchAlbums = async () => {
-      try {
-        const res = await api.get('/albums');
-        const data = Array.isArray(res.data) ? res.data : [];
-        setFeaturedAlbums(data.slice(0, 4));
-      } catch (error) {
-        console.error('Error fetching albums:', error);
-        setFeaturedAlbums([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchAlbums();
-  }, []);
 
   // Gentle auto-cycle for hero WebGL shader portrait frame
   useEffect(() => {
@@ -81,26 +92,26 @@ const Home = () => {
   }, []);
 
   useGSAP(() => {
-    // 1. Editorial Masked Hero Choreography
+    // 1. Editorial Masked Hero Choreography (keeps LCP text visible immediately)
     const heroTl = gsap.timeline({ defaults: { ease: 'expo.out' } });
 
     heroTl
       .fromTo(
         '.hero-mask-line',
-        { yPercent: 110, opacity: 0 },
-        { yPercent: 0, opacity: 1, duration: 1.25, stagger: 0.12 }
+        { yPercent: 90 },
+        { yPercent: 0, duration: 0.95, stagger: 0.09 }
       )
       .fromTo(
         '.hero-fade-item',
-        { y: 24, opacity: 0 },
-        { y: 0, opacity: 1, duration: 0.95, stagger: 0.09 },
-        '-=0.85'
+        { y: 16, opacity: 0.7 },
+        { y: 0, opacity: 1, duration: 0.75, stagger: 0.07 },
+        '-=0.7'
       )
       .fromTo(
         '.hero-shader-frame',
-        { y: 36, opacity: 0, scale: 0.95 },
-        { y: 0, opacity: 1, scale: 1, duration: 1.3 },
-        '-=1.05'
+        { y: 20, scale: 0.97 },
+        { y: 0, scale: 1, duration: 0.9 },
+        '-=0.75'
       );
 
     // Subtle floating levitation on the WebGL portrait frame
@@ -164,55 +175,32 @@ const Home = () => {
       });
     }
 
-    // 4. Visual Monograph Curtain Clip Reveal & Parallax Cards
+    // 4. Visual Monograph Curtain Reveal Cards (uncropped clean framing)
     gsap.utils.toArray('.gallery-monograph-card').forEach((card, i) => {
       gsap.fromTo(
         card,
-        {
-          y: 56,
-          opacity: 0,
-          clipPath: 'inset(10% 0% 10% 0% round 24px)',
-        },
+        { y: 42, opacity: 0 },
         {
           y: 0,
           opacity: 1,
-          clipPath: 'inset(0% 0% 0% 0% round 24px)',
-          duration: 1.05,
+          duration: 0.85,
           ease: 'power3.out',
           scrollTrigger: {
             trigger: card,
-            start: 'top 87%',
+            start: 'top 88%',
           },
         }
       );
 
-      const img = card.querySelector('.gallery-parallax-img');
-      if (img) {
-        gsap.fromTo(
-          img,
-          { yPercent: -8 },
-          {
-            yPercent: 8,
-            ease: 'none',
-            scrollTrigger: {
-              trigger: card,
-              start: 'top bottom',
-              end: 'bottom top',
-              scrub: true,
-            },
-          }
-        );
-      }
-
       if (i % 2 === 1) {
         gsap.to(card, {
-          y: -22,
+          y: -16,
           ease: 'none',
           scrollTrigger: {
             trigger: card,
             start: 'top bottom',
             end: 'bottom top',
-            scrub: 1.1,
+            scrub: 1.0,
           },
         });
       }
@@ -221,9 +209,9 @@ const Home = () => {
     // 5. Generic section header & speech card reveals
     gsap.utils.toArray('.editorial-reveal').forEach((el) => {
       gsap.from(el, {
-        y: 36,
+        y: 30,
         opacity: 0,
-        duration: 0.95,
+        duration: 0.85,
         ease: 'power3.out',
         scrollTrigger: {
           trigger: el,
@@ -235,7 +223,7 @@ const Home = () => {
     // 6. Journey Monument Scroll Expansion & Animated Career Counters
     gsap.fromTo(
       '.journey-monument',
-      { scale: 0.95, y: 28, opacity: 0.45 },
+      { scale: 0.96, y: 24, opacity: 0.5 },
       {
         scale: 1,
         y: 0,
@@ -256,7 +244,7 @@ const Home = () => {
       const obj = { val: 0 };
       gsap.to(obj, {
         val: target,
-        duration: 1.6,
+        duration: 1.4,
         ease: 'power3.out',
         scrollTrigger: {
           trigger: el,
@@ -268,27 +256,24 @@ const Home = () => {
         },
       });
     });
+
+    gsap.from('.album-card-reveal', {
+      y: 38,
+      scale: 0.97,
+      opacity: 0,
+      duration: 0.8,
+      stagger: 0.1,
+      ease: 'power3.out',
+      scrollTrigger: {
+        trigger: '.featured-albums-grid',
+        start: 'top 85%',
+      },
+    });
   }, { scope: containerRef });
 
-  useGSAP(() => {
-    if (!loading && featuredAlbums.length > 0) {
-      gsap.from('.album-card-reveal', {
-        y: 48,
-        scale: 0.96,
-        opacity: 0,
-        duration: 0.9,
-        stagger: 0.12,
-        ease: 'power3.out',
-        scrollTrigger: {
-          trigger: '.featured-albums-grid',
-          start: 'top 85%',
-        },
-      });
-    }
-  }, { scope: containerRef, dependencies: [loading, featuredAlbums] });
-
-  const handleQuickPlayAlbum = (albumId) => {
-    const data = discographyService.getAlbumById(albumId);
+  const handleQuickPlayAlbum = async (albumId) => {
+    const mod = await import('../services/discographyService');
+    const data = mod.default.getAlbumById(albumId);
     if (data?.songs?.length > 0) {
       const lead = data.songs[0];
       playSong(
@@ -333,10 +318,10 @@ const Home = () => {
       {/* FULL-VIEWPORT GSAP-CONTROLLED WEBGL / GLSL SHADER CANVAS */}
       <WebGLShaderStage variant={activeShader} />
 
-      {/* Subtle top-to-bottom atmospheric veil preserving contrast while showcasing glowing shaders */}
+      {/* Subtle dark atmospheric veil */}
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-[1] pointer-events-none bg-gradient-to-b from-[#161c36]/10 via-transparent to-[#141932]/30"
+        className="fixed inset-0 z-[1] pointer-events-none bg-gradient-to-b from-[#040406]/35 via-transparent to-[#040406]/70"
       />
 
       {/* FOREGROUND EDITORIAL CONTENT LAYER */}
@@ -453,8 +438,8 @@ const Home = () => {
 
               {/* Right Column: Interactive WebGL GLSL Image Ripple & Chromatic Shader Display */}
               <div className="lg:col-span-5 flex justify-center">
-                <div className="hero-shader-frame relative w-full max-w-[385px] rounded-[2rem] p-2.5 water-surface water-caustic">
-                  <div className="relative aspect-[4/5] rounded-[1.5rem] overflow-hidden bg-[#141930]">
+                <div className="hero-shader-frame relative w-full max-w-[400px] rounded-[2rem] p-2.5 water-surface water-caustic">
+                  <div className="relative aspect-square rounded-[1.5rem] overflow-hidden bg-[#06070c]">
                     <WebGLImageShader
                       images={HERO_IMAGES_ONLY}
                       activeIndex={activeFrameIdx}
@@ -579,15 +564,16 @@ const Home = () => {
                 className={`gallery-monograph-card group relative rounded-3xl overflow-hidden water-surface water-caustic will-change-transform ${idx % 3 === 1 ? 'lg:mt-10' : ''
                   }`}
               >
-                <div className="aspect-[4/5] overflow-hidden relative">
+                <div className="aspect-square overflow-hidden relative bg-[#06070c]">
                   <img
                     src={photo.src}
                     alt={photo.caption}
                     loading="lazy"
+                    decoding="async"
                     onError={(e) => { e.currentTarget.src = photo.fallback; }}
-                    className="gallery-parallax-img w-full h-[116%] -mt-[8%] object-cover transition-transform duration-700 group-hover:scale-105 will-change-transform"
+                    className="w-full h-full object-contain transition-transform duration-700 group-hover:scale-[1.03] will-change-transform"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#101426]/90 via-[#101426]/15 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#040406]/90 via-transparent to-transparent pointer-events-none" />
 
                   {/* Floating Glass Caption Plate */}
                   <div className="absolute bottom-4 left-4 right-4 p-4 rounded-2xl water-surface-clear flex items-center justify-between">
@@ -640,25 +626,13 @@ const Home = () => {
             </Link>
           </div>
 
-          {loading ? (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8">
-              {[1, 2, 3, 4].map((n) => (
-                <div key={n} className="water-surface rounded-2xl aspect-[3/4] animate-pulse" />
-              ))}
-            </div>
-          ) : featuredAlbums.length > 0 ? (
-            <div className="featured-albums-grid grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8">
-              {featuredAlbums.map((album) => (
-                <div key={album._id} className="album-card-reveal">
-                  <AlbumCard album={album} />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-20 water-surface rounded-3xl">
-              <p className="text-slate-300 font-medium text-base">Discography catalog is currently unavailable.</p>
-            </div>
-          )}
+          <div className="featured-albums-grid grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8">
+            {FEATURED_ALBUMS.map((album) => (
+              <div key={album._id} className="album-card-reveal">
+                <AlbumCard album={album} />
+              </div>
+            ))}
+          </div>
         </section>
 
         {/* THE ODYSSEY MONUMENT BANNER */}

@@ -1,172 +1,234 @@
-// Polyphonic Web Audio API Studio Backing Engine for StarMaker-style Karaoke
-// Generates clean, zero-vocal instrumental chord progressions + subtle beat tailored to each era.
-
-const ERA_PRESETS = {
-  debut: { bpm: 96, chords: [[196, 246.94, 293.66], [293.66, 369.99, 440], [164.81, 196, 246.94], [261.63, 329.63, 392]] },
-  fearless: { bpm: 118, chords: [[261.63, 329.63, 392], [196, 246.94, 293.66], [220, 261.63, 329.63], [174.61, 220, 261.63]] },
-  'speak now': { bpm: 108, chords: [[196, 246.94, 293.66], [293.66, 369.99, 440], [220, 261.63, 329.63], [261.63, 329.63, 392]] },
-  red: { bpm: 112, chords: [[220, 261.63, 329.63], [174.61, 220, 261.63], [261.63, 329.63, 392], [196, 246.94, 293.66]] },
-  1989: { bpm: 118, chords: [[261.63, 329.63, 392], [196, 246.94, 293.66], [220, 261.63, 329.63], [174.61, 220, 261.63]] },
-  reputation: { bpm: 102, chords: [[164.81, 196, 246.94], [261.63, 329.63, 392], [220, 261.63, 329.63], [146.83, 196, 246.94]] },
-  lover: { bpm: 114, chords: [[261.63, 329.63, 392], [220, 261.63, 329.63], [174.61, 220, 261.63], [196, 246.94, 293.66]] },
-  folklore: { bpm: 84, chords: [[261.63, 329.63, 392, 493.88], [174.61, 220, 261.63, 329.63], [220, 261.63, 329.63, 392], [196, 246.94, 293.66, 392]] },
-  evermore: { bpm: 82, chords: [[220, 261.63, 329.63, 392], [174.61, 220, 261.63, 329.63], [261.63, 329.63, 392, 493.88], [196, 246.94, 293.66]] },
-  midnights: { bpm: 98, chords: [[174.61, 220, 261.63, 329.63], [261.63, 329.63, 392, 493.88], [196, 246.94, 293.66, 392], [220, 261.63, 329.63]] },
-  tortured: { bpm: 92, chords: [[261.63, 329.63, 392], [196, 246.94, 293.66], [220, 261.63, 329.63], [174.61, 220, 261.63]] },
-  showgirl: { bpm: 108, chords: [[220, 261.63, 329.63, 392], [174.61, 220, 261.63, 329.63], [261.63, 329.63, 392, 493.88], [196, 246.94, 293.66, 392]] },
-};
-
-function getPresetForAlbum(albumTitle = '') {
-  const lower = albumTitle.toLowerCase();
-  const key = Object.keys(ERA_PRESETS).find((k) => lower.includes(k));
-  return ERA_PRESETS[key] || ERA_PRESETS.showgirl;
-}
+// Real-Time Web Audio Vocal Remover + Studio Mix Recorder Engine
+// Plays the EXACT song audio with Stereo Center-Channel Vocal Cancellation (L - R)
+// and mixes the user's microphone voice with the backing music into a downloadable recording.
 
 class KaraokeAudioEngine {
   constructor() {
     this.ctx = null;
+    this.audioEl = null;
+    this.sourceNode = null;
     this.masterGain = null;
-    this.intervalId = null;
-    this.step = 0;
-    this.volume = 0.65;
+    this.sideGain = null;
+    this.bassGain = null;
+    this.dryGain = null;
+
+    // Shared mix bus for StarMaker-style recording (User Voice + Exact Backing Music)
+    this.mixDest = null;
+    this.micSource = null;
+    this.micAnalyser = null;
+    this.micMonitorGain = null;
+    this.micMixGain = null;
+
+    this.volume = 0.75;
+    this.vocalCut = true;
     this.isRunning = false;
+    this.currentUrl = null;
   }
 
-  ensureContext() {
+  ensureGraph() {
+    if (!this.audioEl) {
+      this.audioEl = new Audio();
+      this.audioEl.crossOrigin = 'anonymous';
+      this.audioEl.loop = true;
+      this.audioEl.preload = 'auto';
+    }
+
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
+
+      this.sourceNode = this.ctx.createMediaElementSource(this.audioEl);
+      const splitter = this.ctx.createChannelSplitter(2);
+
+      // 1. Side (Instrumental) Path: L - R cancels dead-center lead vocals
+      const invertR = this.ctx.createGain();
+      invertR.gain.value = -1;
+
+      const sideSum = this.ctx.createGain();
+      sideSum.gain.value = 0.85;
+
+      const sideHighShelf = this.ctx.createBiquadFilter();
+      sideHighShelf.type = 'highshelf';
+      sideHighShelf.frequency.value = 3200;
+      sideHighShelf.gain.value = 2.5;
+
+      const sideMerger = this.ctx.createChannelMerger(2);
+
+      // 2. Low-End Bass & Kick Preservation Path: (L + R) * 0.5 -> Lowpass 175Hz
+      const monoSum = this.ctx.createGain();
+      monoSum.gain.value = 0.5;
+
+      const bassFilter = this.ctx.createBiquadFilter();
+      bassFilter.type = 'lowpass';
+      bassFilter.frequency.value = 175;
+      bassFilter.Q.value = 0.7;
+
+      // 3. Dry / Original Mix Path
+      this.dryGain = this.ctx.createGain();
+      this.sideGain = this.ctx.createGain();
+      this.bassGain = this.ctx.createGain();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.volume;
+      this.mixDest = this.ctx.createMediaStreamDestination();
+
+      // Wire Side Path
+      this.sourceNode.connect(splitter);
+      splitter.connect(sideSum, 0);
+      splitter.connect(invertR, 1);
+      invertR.connect(sideSum);
+      sideSum.connect(sideHighShelf);
+      sideHighShelf.connect(sideMerger, 0, 0);
+      sideHighShelf.connect(sideMerger, 0, 1);
+      sideMerger.connect(this.sideGain);
+
+      // Wire Bass/Kick Path
+      splitter.connect(monoSum, 0);
+      splitter.connect(monoSum, 1);
+      monoSum.connect(bassFilter);
+      bassFilter.connect(this.bassGain);
+
+      // Wire Dry Path
+      this.sourceNode.connect(this.dryGain);
+
+      // Master Output -> Speakers + Studio Mix Recorder Destination
+      this.sideGain.connect(this.masterGain);
+      this.bassGain.connect(this.masterGain);
+      this.dryGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
+      this.masterGain.connect(this.mixDest);
+
+      this.applyMixGains();
     }
+
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
   }
 
+  attachMicrophone(stream, monitorOn = false) {
+    this.ensureGraph();
+    if (this.micSource) {
+      try {
+        this.micSource.disconnect();
+      } catch {
+        // ignore disconnect race
+      }
+    }
+
+    this.micSource = this.ctx.createMediaStreamSource(stream);
+    this.micAnalyser = this.ctx.createAnalyser();
+    this.micAnalyser.fftSize = 256;
+    this.micAnalyser.smoothingTimeConstant = 0.78;
+
+    this.micMonitorGain = this.ctx.createGain();
+    this.micMonitorGain.gain.value = monitorOn ? 0.85 : 0.0;
+
+    this.micMixGain = this.ctx.createGain();
+    this.micMixGain.gain.value = 1.4; // Vocal prominence inside recorded Studio Mix
+
+    this.micSource.connect(this.micAnalyser);
+    this.micAnalyser.connect(this.micMonitorGain);
+    this.micMonitorGain.connect(this.ctx.destination);
+
+    // Route singer's voice into the studio mix stream without feedback to speakers
+    this.micSource.connect(this.micMixGain);
+    this.micMixGain.connect(this.mixDest);
+
+    return {
+      analyser: this.micAnalyser,
+      mixStream: this.mixDest.stream,
+    };
+  }
+
+  setMonitor(enabled) {
+    if (this.micMonitorGain && this.ctx) {
+      this.micMonitorGain.gain.setTargetAtTime(enabled ? 0.85 : 0.0, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  getMixStream() {
+    this.ensureGraph();
+    return this.mixDest?.stream || null;
+  }
+
+  applyMixGains() {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    this.masterGain.gain.setTargetAtTime(this.volume, now, 0.04);
+
+    if (this.vocalCut) {
+      this.sideGain.gain.setTargetAtTime(1.15, now, 0.05);
+      this.bassGain.gain.setTargetAtTime(0.95, now, 0.05);
+      this.dryGain.gain.setTargetAtTime(0.0, now, 0.05);
+    } else {
+      this.sideGain.gain.setTargetAtTime(0.0, now, 0.05);
+      this.bassGain.gain.setTargetAtTime(0.0, now, 0.05);
+      this.dryGain.gain.setTargetAtTime(0.85, now, 0.05);
+    }
+  }
+
   setVolume(val) {
     this.volume = val;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.05);
+    this.applyMixGains();
+  }
+
+  setVocalCut(enabled) {
+    this.vocalCut = enabled;
+    this.applyMixGains();
+  }
+
+  async resolvePreviewUrl(song) {
+    if (song?.previewUrl) return song.previewUrl;
+    const cleanTitle = (song?.title || '')
+      .replace(/\(Taylor's Version\)/gi, '')
+      .replace(/\(From The Vault\)/gi, '')
+      .replace(/\[.*?\]/g, '')
+      .trim();
+    if (!cleanTitle) return null;
+
+    try {
+      const res = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(`Taylor Swift ${cleanTitle}`)}&entity=song&limit=1`
+      );
+      const data = await res.json();
+      const url = data?.results?.[0]?.previewUrl || null;
+      if (url && song) song.previewUrl = url;
+      return url;
+    } catch {
+      return null;
     }
   }
 
-  playTone(freq, startTime, duration, type = 'triangle', peakGain = 0.14) {
-    if (!this.ctx || !this.masterGain) return;
-    const osc = this.ctx.createOscillator();
-    const filter = this.ctx.createBiquadFilter();
-    const gain = this.ctx.createGain();
-
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, startTime);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1600, startTime);
-
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.exponentialRampToValueAtTime(peakGain, startTime + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.03);
-  }
-
-  playSoftKick(startTime) {
-    if (!this.ctx || !this.masterGain) return;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(115, startTime);
-    osc.frequency.exponentialRampToValueAtTime(42, startTime + 0.14);
-
-    gain.gain.setValueAtTime(0.22, startTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.18);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(startTime);
-    osc.stop(startTime + 0.2);
-  }
-
-  playSoftRim(startTime) {
-    if (!this.ctx || !this.masterGain) return;
-    const bufferSize = this.ctx.sampleRate * 0.05;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.28));
-    }
-
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 3200;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.06, startTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.05);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    noise.start(startTime);
-  }
-
-  start(albumTitle = '') {
+  async start(song, vocalCut = true) {
     this.stop();
-    this.ensureContext();
+    this.vocalCut = vocalCut;
+    const url = await this.resolvePreviewUrl(song);
+    if (!url) return false;
+
+    this.ensureGraph();
     this.isRunning = true;
-    this.step = 0;
 
-    const preset = getPresetForAlbum(albumTitle);
-    const beatMs = (60 / preset.bpm) * 1000;
+    if (this.currentUrl !== url) {
+      this.currentUrl = url;
+      this.audioEl.src = url;
+    } else {
+      this.audioEl.currentTime = 0;
+    }
 
-    const scheduleStep = () => {
-      if (!this.isRunning || !this.ctx) return;
-      const now = this.ctx.currentTime + 0.02;
-      const chordIdx = Math.floor(this.step / 4) % preset.chords.length;
-      const beatInBar = this.step % 4;
-      const chord = preset.chords[chordIdx];
-      const beatSec = beatMs / 1000;
-
-      // Downbeat warm electric-piano chord + deep bass root
-      if (beatInBar === 0) {
-        this.playTone(chord[0] * 0.5, now, beatSec * 3.8, 'sine', 0.2);
-        chord.forEach((note) => {
-          this.playTone(note, now, beatSec * 3.6, 'triangle', 0.085);
-        });
-      }
-
-      // Gentle rhythmic arpeggio chime keeping tempo clear for singer
-      const arpNote = chord[beatInBar % chord.length] * 2;
-      this.playTone(arpNote, now, beatSec * 0.85, 'sine', 0.05);
-
-      // Soft StarMaker-style rhythm pulse
-      if (beatInBar === 0 || beatInBar === 2) {
-        this.playSoftKick(now);
-      } else {
-        this.playSoftRim(now);
-      }
-
-      this.step += 1;
-    };
-
-    scheduleStep();
-    this.intervalId = setInterval(scheduleStep, beatMs);
+    this.applyMixGains();
+    try {
+      await this.audioEl.play();
+      return true;
+    } catch (err) {
+      console.warn('Karaoke audio play blocked:', err);
+      return false;
+    }
   }
 
   stop() {
     this.isRunning = false;
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-      this.intervalId = null;
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.currentTime = 0;
     }
   }
 }

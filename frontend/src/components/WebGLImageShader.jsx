@@ -199,8 +199,11 @@ const WebGLImageShader = ({ images = [], activeIndex = 0, className = '' }) => {
 
     const textures = images.map(() => createPlaceholderTexture(gl));
     const imgSizes = images.map(() => [1200, 1500]);
+    const loadedSet = new Set();
 
-    images.forEach((src, i) => {
+    const loadImageAt = (i) => {
+      if (loadedSet.has(i) || !images[i]) return;
+      loadedSet.add(i);
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
@@ -210,8 +213,12 @@ const WebGLImageShader = ({ images = [], activeIndex = 0, className = '' }) => {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
         imgSizes[i] = [img.naturalWidth || 1200, img.naturalHeight || 1500];
       };
-      img.src = src;
-    });
+      img.src = images[i];
+    };
+
+    // Load only the primary frame immediately; defer secondary frames to keep LCP fast
+    loadImageAt(0);
+    glState.loadImageAt = loadImageAt;
 
     glState.gl = gl;
     glState.textures = textures;
@@ -219,7 +226,7 @@ const WebGLImageShader = ({ images = [], activeIndex = 0, className = '' }) => {
 
     const resize = () => {
       const rect = wrapper.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = window.innerWidth < 768 ? 0.9 : Math.min(window.devicePixelRatio || 1, 1.25);
       const w = Math.max(1, Math.floor(rect.width * dpr));
       const h = Math.max(1, Math.floor(rect.height * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -295,6 +302,9 @@ const WebGLImageShader = ({ images = [], activeIndex = 0, className = '' }) => {
   // GSAP liquid crossfade transition when activeIndex changes
   useEffect(() => {
     const state = glStateRef.current;
+    if (state.loadImageAt) {
+      state.loadImageAt(activeIndex);
+    }
     if (activeIndex === state.nextIdx) return;
 
     state.prevIdx = state.nextIdx;

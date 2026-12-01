@@ -83,7 +83,7 @@ const Footer = () => {
   return (
     <footer
       ref={footerRef}
-      className="relative z-10 mt-20 bg-[#11162b]/75 backdrop-blur-2xl border-t border-white/[0.14] overflow-hidden"
+      className="relative z-10 mt-20 bg-[#080a12]/88 backdrop-blur-2xl border-t border-white/[0.1] overflow-hidden"
     >
       {/* Animated Specular Horizon Beam */}
       <div className="absolute top-0 left-0 right-0 h-[1.5px] overflow-hidden pointer-events-none">

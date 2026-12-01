@@ -56,14 +56,15 @@ const FRAGMENT_SHADER = `
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.5 + 0.5;
   }
 
+  // Lean 2-octave FBM tuned for ultra-fast mobile & desktop GPU execution
   float fbm(vec2 p) {
     float v = 0.0;
-    float amp = 0.55;
+    float amp = 0.58;
     mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
       v += amp * noise(p);
-      p = rot * p * 2.05 + vec2(2.3, 7.1);
-      amp *= 0.5;
+      p = rot * p * 2.08 + vec2(2.3, 7.1);
+      amp *= 0.45;
     }
     return v;
   }
@@ -73,71 +74,54 @@ const FRAGMENT_SHADER = `
     float aspect = u_resolution.x / max(u_resolution.y, 1.0);
     vec2 st = (uv - 0.5) * vec2(aspect, 1.0);
 
-    float t = u_time * u_speed + u_scroll * 3.4;
+    float t = u_time * u_speed + u_scroll * 3.0;
     vec2 p = st * u_waveScale;
-    p.y -= u_scroll * 0.9;
+    p.y -= u_scroll * 0.8;
 
     // Interactive pointer fluid lens + ripple
     vec2 m = (u_mouse - 0.5) * vec2(aspect, 1.0);
     vec2 toMouse = st - m;
     float mDist = length(toMouse);
-    float mAura = exp(-mDist * 2.1);
-    float mRipple = sin(mDist * 18.0 - u_time * 3.4) * exp(-mDist * 3.6) * 0.14;
-    p += normalize(toMouse + 0.0001) * (mAura * 0.24 + mRipple);
+    float mAura = exp(-mDist * 2.4);
+    float mRipple = sin(mDist * 18.0 - u_time * 3.2) * exp(-mDist * 3.8) * 0.11;
+    p += normalize(toMouse + 0.0001) * (mAura * 0.20 + mRipple);
 
-    // High-contrast domain-warped fluid field
-    float n1 = fbm(p * 0.82 + vec2(t * 0.22, -t * 0.16));
-    float n2 = fbm(p * 1.18 - vec2(t * 0.18, t * 0.24) + n1 * u_turbulence);
-    float fluid = smoothstep(0.28, 0.72, n2);
+    float n1 = fbm(p * 0.85 + vec2(t * 0.20, -t * 0.14));
+    float n2 = fbm(p * 1.15 - vec2(t * 0.16, t * 0.22) + n1 * u_turbulence);
+    float fluid = smoothstep(0.30, 0.72, n2);
 
-    // Undulating luminous silk ribbons across viewport
-    float waveWarp1 = sin(st.x * 2.3 + t * 0.78 + n1 * 4.2) * 0.34;
-    float waveWarp2 = cos(st.x * 1.9 - t * 0.64 + n2 * 4.5) * 0.38;
-    float waveWarp3 = sin((st.x - st.y) * 2.8 + t * 0.92 + fluid * 2.4) * 0.25;
+    // Subtle undulating dark water ribbons
+    float waveWarp1 = sin(st.x * 2.2 + t * 0.72 + n1 * 4.0) * 0.34;
+    float waveWarp2 = cos(st.x * 1.9 - t * 0.58 + n2 * 4.2) * 0.36;
 
-    float rib1 = exp(-abs(st.y * 1.95 + waveWarp1 - 0.16) * 3.8);
-    float rib2 = exp(-abs(st.y * 1.85 - waveWarp2 + 0.22) * 4.1);
-    float rib3 = exp(-abs((st.x * 0.45 + st.y * 1.45) + waveWarp3) * 4.6);
+    float rib1 = exp(-abs(st.y * 1.95 + waveWarp1 - 0.14) * 4.0);
+    float rib2 = exp(-abs(st.y * 1.85 - waveWarp2 + 0.20) * 4.2);
 
-    // Chromatic prism shift along ribbon crests
-    float prismEdge = exp(-abs(st.y * 1.95 + waveWarp1 - 0.16 - 0.04 * u_prism) * 5.2);
+    // Shimmering dark water caustic net
+    float cField = abs(sin((p.x + n1 * 2.4) * 3.0 + t * 0.76) * cos((p.y + n2 * 2.4) * 3.0 - t * 0.64));
+    float causticNet = pow(1.0 - clamp(cField, 0.0, 1.0), 4.5) * u_caustic;
 
-    // Refractive liquid water caustic net
-    float cField = abs(sin((p.x + n1 * 2.6) * 3.1 + t * 0.82) * cos((p.y + n2 * 2.6) * 3.1 - t * 0.68));
-    float causticNet = pow(1.0 - clamp(cField, 0.0, 1.0), 4.2) * u_caustic;
+    // True dark obsidian base
+    vec3 col = u_bgColor;
+    col = mix(col, u_colorA * 0.26 + u_bgColor * 0.82, fluid * 0.52);
 
-    // Lighter twilight luminous base gradient
-    float topGlow = smoothstep(0.0, 1.0, 1.0 - abs(uv.y - 0.38));
-    vec3 col = u_bgColor * (1.05 + topGlow * 0.25);
+    // Refined water wave highlights (moody & easy on eyes)
+    col += u_colorA * rib1 * 0.13 * u_glow;
+    col += u_colorB * rib2 * 0.14 * u_glow;
+    col += mix(u_colorB, u_colorC, 0.45) * causticNet * 0.19 * u_glow;
 
-    // Blend rich atmospheric fluid fields
-    col = mix(col, u_colorA * 0.56 + u_bgColor * 0.44, fluid * 0.65);
-
-    // Layer glowing undulating silk ribbons (controlled luminance so white text stays crisp)
-    col += u_colorA * rib1 * 0.30 * u_glow;
-    col += u_colorB * rib2 * 0.30 * u_glow;
-    col += u_colorC * rib3 * 0.20 * u_glow;
-    col += mix(u_colorB, u_colorC, 0.6) * prismEdge * 0.16 * u_prism;
-
-    // Add shimmering water caustics
-    col += mix(u_colorB, u_colorC, 0.5) * causticNet * 0.24 * u_glow;
-
-    // Interactive cursor luminescence & variant-switch sweeping pulse wave
+    // Interactive cursor ripple & variant-switch pulse
     float pulseRing = exp(-pow(mDist - (1.0 - u_pulse) * 2.8, 2.0) * 7.0) * u_pulse;
-    col += mix(u_colorB, u_colorC, 0.55) * mAura * 0.20 * u_glow;
-    col += u_colorC * pulseRing * 0.34;
+    col += mix(u_colorB, u_colorC, 0.5) * mAura * 0.10 * u_glow;
+    col += u_colorC * pulseRing * 0.18;
 
-    // Scroll velocity boost
-    col += u_colorB * min(u_velocity, 1.0) * (causticNet * 0.20 + rib1 * 0.14);
+    // Scroll velocity shimmer
+    col += u_colorB * min(u_velocity, 1.0) * (causticNet * 0.14 + rib1 * 0.08);
 
-    // Soft shoulder tone-mapping keeps luminous highlights silky without blowing out to pure white
-    col = col / (col + vec3(0.58)) * 1.18;
-
-    // Gentle vignette that keeps twilight brightness open
-    float vig = 1.0 - smoothstep(0.55, 1.45, length(uv - 0.5)) * 0.24;
+    float vig = 1.0 - smoothstep(0.40, 1.32, length(uv - 0.5)) * 0.48;
     col *= vig;
 
-    gl_FragColor = vec4(clamp(col, 0.0, 0.88), 1.0);
+    gl_FragColor = vec4(clamp(col, 0.0, 0.42), 1.0);
   }
 `;
 
@@ -317,9 +301,10 @@ const WebGLShaderStage = ({ variant = 'pearl' }) => {
     };
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const width = Math.floor(window.innerWidth * dpr);
-      const height = Math.floor(window.innerHeight * dpr);
+      const isMobile = window.innerWidth < 768;
+      const dpr = isMobile ? 0.55 : Math.min(window.devicePixelRatio || 1, 1.0);
+      const width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      const height = Math.max(1, Math.floor(window.innerHeight * dpr));
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -332,6 +317,7 @@ const WebGLShaderStage = ({ variant = 'pearl' }) => {
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let rafId = null;
+    let initTimer = null;
     let isHidden = document.hidden;
     const startTime = performance.now();
 
@@ -374,9 +360,16 @@ const WebGLShaderStage = ({ variant = 'pearl' }) => {
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
-    rafId = requestAnimationFrame(renderFrame);
+    // Render one immediate static frame, then defer animation loop past initial paint
+    renderFrame(performance.now());
+    if (!reducedMotion) {
+      initTimer = setTimeout(() => {
+        rafId = requestAnimationFrame(renderFrame);
+      }, 120);
+    }
 
     return () => {
+      if (initTimer) clearTimeout(initTimer);
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
