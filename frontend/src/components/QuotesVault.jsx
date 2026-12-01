@@ -15,7 +15,7 @@ const QuotesVault = ({ title = "Spoken Words & Literary Archive" }) => {
   const cardGridRef = useRef(null);
   const dispatchRef = useRef(null);
 
-  const categories = ['all', 'Inspiration', 'Resilience', 'Empowerment', 'Passion', 'Wisdom', 'Kindness', 'speeches'];
+  const categories = ['all', 'Lyrics', 'Inspiration', 'Resilience', 'Empowerment', 'Passion', 'Wisdom', 'Kindness', 'speeches'];
 
   const filteredQuotes =
     activeTab === 'all'

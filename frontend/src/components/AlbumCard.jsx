@@ -15,7 +15,7 @@ const AlbumCard = ({ album }) => {
           />
 
           {/* Glass Hover Action Veil */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#040406] via-[#040406]/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 flex items-end p-5">
+          <div className="absolute inset-0 bg-gradient-to-t from-[#101426]/90 via-[#101426]/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 flex items-end p-5">
             <div className="transform translate-y-4 group-hover:translate-y-0 transition-transform duration-500 w-full">
               <span className="block w-full py-2.5 text-center bg-[#f5f2eb] text-black font-bold rounded-full text-[11px] uppercase tracking-[0.18em]">
                 Open Era

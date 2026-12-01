@@ -10,6 +10,7 @@ const Navbar = () => {
 
   const navLinks = [
     { to: '/journey', label: 'Her Journey' },
+    { to: '/sing', label: 'Sing Studio' },
     { to: '/albums', label: 'Discography' },
     { to: '/about', label: 'Biography' },
     { to: '/community', label: 'Registry' },
@@ -62,7 +63,7 @@ const Navbar = () => {
 
       {/* Mobile Drawer */}
       {isMenuOpen && (
-        <div className="md:hidden bg-[#06060a]/95 backdrop-blur-2xl border-b border-white/[0.08] shadow-2xl">
+        <div className="md:hidden bg-[#12172c]/95 backdrop-blur-2xl border-b border-white/[0.12] shadow-2xl">
           <div className="px-4 pt-3 pb-6 space-y-2">
             {navLinks.map((link) => (
               <Link

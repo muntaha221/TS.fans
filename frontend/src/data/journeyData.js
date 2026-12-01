@@ -409,5 +409,53 @@ export const SWIFT_QUOTES = [
     category: "Kindness",
     era: "Speak Now",
     year: "2010"
+  },
+  {
+    text: "Band-aids don't fix bullet holes. You say sorry just for show. If you live like that, you live with ghosts. If you love like that, blood runs cold.",
+    category: "Lyrics",
+    era: "Bad Blood — 1989",
+    year: "2014"
+  },
+  {
+    text: "So make the friendship bracelets, take the moment and taste it—you've got no reason to be afraid.",
+    category: "Lyrics",
+    era: "You're On Your Own, Kid — Midnights",
+    year: "2022"
+  },
+  {
+    text: "And you call me up again just to break me like a promise, so casually cruel in the name of being honest.",
+    category: "Lyrics",
+    era: "All Too Well — Red",
+    year: "2012"
+  },
+  {
+    text: "Ten months sober, I must admit, just because you're clean don't mean you don't miss it.",
+    category: "Lyrics",
+    era: "Clean — 1989",
+    year: "2014"
+  },
+  {
+    text: "Long live all the mountains we moved, I had the time of my life fighting dragons with you.",
+    category: "Lyrics",
+    era: "Long Live — Speak Now",
+    year: "2010"
+  },
+  {
+    text: "I don't wanna look at anything else now that I saw you. I never saw it coming, wouldn't have suspected it, but I only see daylight.",
+    category: "Lyrics",
+    era: "Daylight — Lover",
+    year: "2019"
+  },
+  {
+    text: "It's me, hi, I'm the problem, it's me. At tea time, everybody agrees.",
+    category: "Lyrics",
+    era: "Anti-Hero — Midnights",
+    year: "2022"
+  },
+  {
+    text: "You drew stars around my scars, but now I'm bleedin'.",
+    category: "Lyrics",
+    era: "cardigan — folklore",
+    year: "2020"
   }
 ];

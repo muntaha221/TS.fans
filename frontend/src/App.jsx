@@ -4,6 +4,7 @@ import { Toaster } from 'react-hot-toast';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import ScrollProgress from './components/ScrollProgress';
+import QuoteSplashIntro from './components/QuoteSplashIntro';
 import Home from './pages/Home';
 import About from './pages/About';
 import Journey from './pages/Journey';
@@ -11,6 +12,7 @@ import Albums from './pages/Albums';
 import AlbumDetails from './pages/AlbumDetails';
 import SongDetails from './pages/SongDetails';
 import Community from './pages/Community';
+import SingStudio from './pages/SingStudio';
 
 import { PlayerProvider } from './context/PlayerContext';
 import MusicPlayer from './components/MusicPlayer';
@@ -19,13 +21,15 @@ function App() {
   return (
     <PlayerProvider>
       <Router>
-        <div className="flex flex-col min-h-screen bg-[#040406] text-slate-200">
+        <QuoteSplashIntro />
+        <div className="flex flex-col min-h-screen bg-[#101426] text-slate-100">
           <ScrollProgress />
           <Navbar />
-          <main className="flex-grow">
+          <main className="flex-grow relative">
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/journey" element={<Journey />} />
+              <Route path="/sing" element={<SingStudio />} />
               <Route path="/about" element={<About />} />
               <Route path="/albums" element={<Albums />} />
               <Route path="/albums/:id" element={<AlbumDetails />} />

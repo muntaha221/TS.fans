@@ -8,24 +8,24 @@
   :root {
     --brand-primary: #9b87f5;
     --brand-secondary: #7dd3fc;
-    --brand-champagne: #e6dec8;
-    --brand-dark: #040406;
-    --glass-bg: rgba(255, 255, 255, 0.025);
-    --glass-border: rgba(255, 255, 255, 0.09);
+    --brand-champagne: #f1e8d3;
+    --brand-dark: #101426;
+    --glass-bg: rgba(255, 255, 255, 0.055);
+    --glass-border: rgba(255, 255, 255, 0.16);
   }
 
   html {
     scroll-behavior: smooth;
-    background-color: #040406;
+    background-color: #101426;
   }
 
   body {
-    @apply bg-[#040406] text-slate-300;
+    @apply bg-[#101426] text-slate-200;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     background-image:
-      radial-gradient(ellipse 80% 50% at 15% 0%, rgba(155, 135, 245, 0.06), transparent 60%),
-      radial-gradient(ellipse 70% 50% at 85% 10%, rgba(125, 211, 252, 0.045), transparent 60%),
-      radial-gradient(ellipse 60% 50% at 50% 100%, rgba(230, 222, 200, 0.03), transparent 60%);
+      radial-gradient(ellipse 85% 55% at 15% 0%, rgba(139, 124, 246, 0.16), transparent 62%),
+      radial-gradient(ellipse 75% 55% at 85% 12%, rgba(125, 211, 252, 0.12), transparent 62%),
+      radial-gradient(ellipse 65% 50% at 50% 100%, rgba(241, 232, 211, 0.08), transparent 62%);
     min-height: 100vh;
     overflow-x: hidden;
     position: relative;
@@ -57,11 +57,11 @@
   }
 
   .glass-nav {
-    background: linear-gradient(180deg, rgba(6, 6, 10, 0.84) 0%, rgba(6, 6, 10, 0.68) 100%);
+    background: linear-gradient(180deg, rgba(16, 20, 38, 0.72) 0%, rgba(16, 20, 38, 0.48) 100%);
     backdrop-filter: blur(26px) saturate(180%);
     -webkit-backdrop-filter: blur(26px) saturate(180%);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.03), 0 12px 40px -15px rgba(0, 0, 0, 0.75);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 12px 40px -15px rgba(8, 12, 28, 0.55);
     @apply sticky top-0 z-50;
   }
 
@@ -71,39 +71,39 @@
     position: relative;
     background: linear-gradient(
       145deg,
-      rgba(255, 255, 255, 0.065) 0%,
-      rgba(255, 255, 255, 0.018) 45%,
-      rgba(155, 135, 245, 0.03) 100%
+      rgba(255, 255, 255, 0.095) 0%,
+      rgba(255, 255, 255, 0.035) 45%,
+      rgba(155, 135, 245, 0.075) 100%
     );
-    backdrop-filter: blur(28px) saturate(175%);
-    -webkit-backdrop-filter: blur(28px) saturate(175%);
-    border: 1px solid rgba(255, 255, 255, 0.11);
+    backdrop-filter: blur(26px) saturate(175%);
+    -webkit-backdrop-filter: blur(26px) saturate(175%);
+    border: 1px solid rgba(255, 255, 255, 0.17);
     box-shadow:
-      0 24px 60px -18px rgba(0, 0, 0, 0.78),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
-      inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+      0 24px 60px -18px rgba(8, 11, 26, 0.62),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.32),
+      inset 0 -1px 0 0 rgba(255, 255, 255, 0.07);
     transition: border-color 0.5s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.5s cubic-bezier(0.16, 1, 0.3, 1), transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .water-surface:hover,
   .glass-water:hover {
-    border-color: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.28);
     box-shadow:
-      0 30px 70px -15px rgba(0, 0, 0, 0.85),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.34),
-      inset 0 -1px 0 0 rgba(155, 135, 245, 0.08);
+      0 30px 70px -15px rgba(8, 12, 32, 0.68),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.42),
+      inset 0 -1px 0 0 rgba(155, 135, 245, 0.14);
   }
 
   .water-surface-clear {
     background: linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.08) 0%,
-      rgba(255, 255, 255, 0.02) 100%
+      rgba(255, 255, 255, 0.115) 0%,
+      rgba(255, 255, 255, 0.04) 100%
     );
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
   }
 
   /* Specular liquid refraction sheen on hover */
@@ -186,7 +186,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #040406;
+  background: #101426;
 }
 
 ::-webkit-scrollbar-thumb {
