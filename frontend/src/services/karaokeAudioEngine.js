@@ -1,111 +1,136 @@
-// Real-Time Web Audio Vocal Remover + Studio Mix Recorder Engine
-// Plays the EXACT song audio with Stereo Center-Channel Vocal Cancellation (L - R)
-// and mixes the user's microphone voice with the backing music into a downloadable recording.
+import api from '../api';
+import {
+  isolateInstrumentalBuffer,
+  encodeAudioBufferToWav,
+} from './vocalSeparator';
 
 class KaraokeAudioEngine {
   constructor() {
     this.ctx = null;
-    this.audioEl = null;
-    this.sourceNode = null;
     this.masterGain = null;
-    this.sideGain = null;
-    this.bassGain = null;
-    this.dryGain = null;
+    this.activeSource = null;
 
-    // Shared mix bus for StarMaker-style recording (User Voice + Exact Backing Music)
-    this.mixDest = null;
     this.micSource = null;
     this.micAnalyser = null;
     this.micMonitorGain = null;
-    this.micMixGain = null;
 
-    this.volume = 0.75;
+    this.bufferCache = new Map();
+    this.currentSongKey = null;
+    this.volume = 0.8;
     this.vocalCut = true;
     this.isRunning = false;
-    this.currentUrl = null;
+    this.playbackStartPerf = 0;
   }
 
-  ensureGraph() {
-    if (!this.audioEl) {
-      this.audioEl = new Audio();
-      this.audioEl.crossOrigin = 'anonymous';
-      this.audioEl.loop = true;
-      this.audioEl.preload = 'auto';
-    }
-
+  ensureContext() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
-
-      this.sourceNode = this.ctx.createMediaElementSource(this.audioEl);
-      const splitter = this.ctx.createChannelSplitter(2);
-
-      // 1. Side (Instrumental) Path: L - R cancels dead-center lead vocals
-      const invertR = this.ctx.createGain();
-      invertR.gain.value = -1;
-
-      const sideSum = this.ctx.createGain();
-      sideSum.gain.value = 0.85;
-
-      const sideHighShelf = this.ctx.createBiquadFilter();
-      sideHighShelf.type = 'highshelf';
-      sideHighShelf.frequency.value = 3200;
-      sideHighShelf.gain.value = 2.5;
-
-      const sideMerger = this.ctx.createChannelMerger(2);
-
-      // 2. Low-End Bass & Kick Preservation Path: (L + R) * 0.5 -> Lowpass 175Hz
-      const monoSum = this.ctx.createGain();
-      monoSum.gain.value = 0.5;
-
-      const bassFilter = this.ctx.createBiquadFilter();
-      bassFilter.type = 'lowpass';
-      bassFilter.frequency.value = 175;
-      bassFilter.Q.value = 0.7;
-
-      // 3. Dry / Original Mix Path
-      this.dryGain = this.ctx.createGain();
-      this.sideGain = this.ctx.createGain();
-      this.bassGain = this.ctx.createGain();
       this.masterGain = this.ctx.createGain();
-      this.mixDest = this.ctx.createMediaStreamDestination();
-
-      // Wire Side Path
-      this.sourceNode.connect(splitter);
-      splitter.connect(sideSum, 0);
-      splitter.connect(invertR, 1);
-      invertR.connect(sideSum);
-      sideSum.connect(sideHighShelf);
-      sideHighShelf.connect(sideMerger, 0, 0);
-      sideHighShelf.connect(sideMerger, 0, 1);
-      sideMerger.connect(this.sideGain);
-
-      // Wire Bass/Kick Path
-      splitter.connect(monoSum, 0);
-      splitter.connect(monoSum, 1);
-      monoSum.connect(bassFilter);
-      bassFilter.connect(this.bassGain);
-
-      // Wire Dry Path
-      this.sourceNode.connect(this.dryGain);
-
-      // Master Output -> Speakers + Studio Mix Recorder Destination
-      this.sideGain.connect(this.masterGain);
-      this.bassGain.connect(this.masterGain);
-      this.dryGain.connect(this.masterGain);
+      this.masterGain.gain.value = this.volume;
       this.masterGain.connect(this.ctx.destination);
-      this.masterGain.connect(this.mixDest);
-
-      this.applyMixGains();
     }
-
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
+    return this.ctx;
+  }
+
+  getAutoLatencyOffsetMs() {
+    if (!this.ctx) return -65;
+    const base = this.ctx.baseLatency || 0.015;
+    const out = this.ctx.outputLatency || 0.05;
+    // Negative offset pulls recorded voice slightly earlier to align cleanly with backing beat
+    return -Math.min(220, Math.max(35, Math.round((base + out) * 1000)));
+  }
+
+  async fetchAudioArrayBuffer(url) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.arrayBuffer();
+    } catch {
+      // Fallback to backend proxy when third-party CDN lacks CORS
+    }
+    const base = import.meta.env.PROD ? '/api' : 'http://localhost:5000/api';
+    const proxied = await fetch(`${base}/karaoke/proxy-audio?url=${encodeURIComponent(url)}`);
+    if (!proxied.ok) throw new Error('Audio stream unavailable');
+    return await proxied.arrayBuffer();
+  }
+
+  /**
+   * Resolves exact track audio, decodes it, and strips lead vocals via STFT spectral separation.
+   */
+  async prepareSong(song, onProgress = null) {
+    if (!song) throw new Error('No song selected');
+    const key = song._id || song.title;
+    this.currentSongKey = key;
+
+    if (this.bufferCache.has(key)) {
+      if (onProgress) onProgress(100);
+      return this.bufferCache.get(key);
+    }
+
+    const ctx = this.ensureContext();
+    if (onProgress) onProgress(8);
+
+    const res = await api.post('/karaoke/instrumental', {
+      title: song.title,
+      artist: 'Taylor Swift',
+      previewUrl: song.previewUrl,
+    });
+
+    const { originalUrl, instrumentalUrl, separationMode } = res.data || {};
+    const targetUrl = instrumentalUrl || originalUrl;
+    if (!targetUrl) {
+      throw new Error(`No audio preview source found for "${song.title}".`);
+    }
+
+    if (onProgress) onProgress(22);
+    const rawArrayBuf = await this.fetchAudioArrayBuffer(targetUrl);
+    const decodedPrimary = await ctx.decodeAudioData(rawArrayBuf);
+
+    let originalBuffer = decodedPrimary;
+    let instrumentalBuffer = decodedPrimary;
+    let modeLabel = separationMode || 'stft_vocal_isolation';
+
+    if (instrumentalUrl && originalUrl && instrumentalUrl !== originalUrl) {
+      try {
+        const origArr = await this.fetchAudioArrayBuffer(originalUrl);
+        originalBuffer = await ctx.decodeAudioData(origArr);
+      } catch {
+        originalBuffer = decodedPrimary;
+      }
+      if (onProgress) onProgress(100);
+    } else {
+      modeLabel = 'stft_vocal_isolation';
+      instrumentalBuffer = await isolateInstrumentalBuffer(ctx, originalBuffer, (pct) => {
+        if (onProgress) onProgress(22 + Math.round(pct * 0.78));
+      });
+    }
+
+    const instWavBlob = encodeAudioBufferToWav(instrumentalBuffer);
+    const instrumentalPreviewUrl = URL.createObjectURL(instWavBlob);
+
+    const entry = {
+      key,
+      originalUrl,
+      originalBuffer,
+      instrumentalBuffer,
+      instrumentalPreviewUrl,
+      modeLabel,
+    };
+
+    this.bufferCache.set(key, entry);
+    return entry;
+  }
+
+  getPreparedEntry(song = null) {
+    const key = song ? song._id || song.title : this.currentSongKey;
+    return key ? this.bufferCache.get(key) || null : null;
   }
 
   attachMicrophone(stream, monitorOn = false) {
-    this.ensureGraph();
+    const ctx = this.ensureContext();
     if (this.micSource) {
       try {
         this.micSource.disconnect();
@@ -114,29 +139,19 @@ class KaraokeAudioEngine {
       }
     }
 
-    this.micSource = this.ctx.createMediaStreamSource(stream);
-    this.micAnalyser = this.ctx.createAnalyser();
+    this.micSource = ctx.createMediaStreamSource(stream);
+    this.micAnalyser = ctx.createAnalyser();
     this.micAnalyser.fftSize = 256;
     this.micAnalyser.smoothingTimeConstant = 0.78;
 
-    this.micMonitorGain = this.ctx.createGain();
+    this.micMonitorGain = ctx.createGain();
     this.micMonitorGain.gain.value = monitorOn ? 0.85 : 0.0;
-
-    this.micMixGain = this.ctx.createGain();
-    this.micMixGain.gain.value = 1.4; // Vocal prominence inside recorded Studio Mix
 
     this.micSource.connect(this.micAnalyser);
     this.micAnalyser.connect(this.micMonitorGain);
-    this.micMonitorGain.connect(this.ctx.destination);
+    this.micMonitorGain.connect(ctx.destination);
 
-    // Route singer's voice into the studio mix stream without feedback to speakers
-    this.micSource.connect(this.micMixGain);
-    this.micMixGain.connect(this.mixDest);
-
-    return {
-      analyser: this.micAnalyser,
-      mixStream: this.mixDest.stream,
-    };
+    return this.micAnalyser;
   }
 
   setMonitor(enabled) {
@@ -145,90 +160,68 @@ class KaraokeAudioEngine {
     }
   }
 
-  getMixStream() {
-    this.ensureGraph();
-    return this.mixDest?.stream || null;
-  }
-
-  applyMixGains() {
-    if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(this.volume, now, 0.04);
-
-    if (this.vocalCut) {
-      this.sideGain.gain.setTargetAtTime(1.15, now, 0.05);
-      this.bassGain.gain.setTargetAtTime(0.95, now, 0.05);
-      this.dryGain.gain.setTargetAtTime(0.0, now, 0.05);
-    } else {
-      this.sideGain.gain.setTargetAtTime(0.0, now, 0.05);
-      this.bassGain.gain.setTargetAtTime(0.0, now, 0.05);
-      this.dryGain.gain.setTargetAtTime(0.85, now, 0.05);
-    }
-  }
-
   setVolume(val) {
     this.volume = val;
-    this.applyMixGains();
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.04);
+    }
   }
 
   setVocalCut(enabled) {
+    const changed = this.vocalCut !== enabled;
     this.vocalCut = enabled;
-    this.applyMixGains();
-  }
-
-  async resolvePreviewUrl(song) {
-    if (song?.previewUrl) return song.previewUrl;
-    const cleanTitle = (song?.title || '')
-      .replace(/\(Taylor's Version\)/gi, '')
-      .replace(/\(From The Vault\)/gi, '')
-      .replace(/\[.*?\]/g, '')
-      .trim();
-    if (!cleanTitle) return null;
-
-    try {
-      const res = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(`Taylor Swift ${cleanTitle}`)}&entity=song&limit=1`
-      );
-      const data = await res.json();
-      const url = data?.results?.[0]?.previewUrl || null;
-      if (url && song) song.previewUrl = url;
-      return url;
-    } catch {
-      return null;
+    if (changed && this.isRunning && this.currentSongKey) {
+      const offsetSec = (performance.now() - this.playbackStartPerf) / 1000;
+      this.startBufferPlayback(enabled, offsetSec);
     }
   }
 
-  async start(song, vocalCut = true) {
+  startBufferPlayback(vocalCut = this.vocalCut, resumeOffsetSec = 0) {
+    const entry = this.getPreparedEntry();
+    if (!entry) return false;
+
+    const ctx = this.ensureContext();
+    if (this.activeSource) {
+      try {
+        this.activeSource.stop();
+        this.activeSource.disconnect();
+      } catch {
+        // already stopped
+      }
+    }
+
+    const buffer = vocalCut ? entry.instrumentalBuffer : entry.originalBuffer;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(this.masterGain);
+
+    const safeOffset = buffer.duration > 0 ? resumeOffsetSec % buffer.duration : 0;
+    src.start(0, safeOffset);
+
+    this.activeSource = src;
+    this.isRunning = true;
+    this.playbackStartPerf = performance.now() - safeOffset * 1000;
+    return true;
+  }
+
+  async start(song, vocalCut = true, onProgress = null) {
     this.stop();
     this.vocalCut = vocalCut;
-    const url = await this.resolvePreviewUrl(song);
-    if (!url) return false;
-
-    this.ensureGraph();
-    this.isRunning = true;
-
-    if (this.currentUrl !== url) {
-      this.currentUrl = url;
-      this.audioEl.src = url;
-    } else {
-      this.audioEl.currentTime = 0;
-    }
-
-    this.applyMixGains();
-    try {
-      await this.audioEl.play();
-      return true;
-    } catch (err) {
-      console.warn('Karaoke audio play blocked:', err);
-      return false;
-    }
+    await this.prepareSong(song, onProgress);
+    return this.startBufferPlayback(vocalCut, 0);
   }
 
   stop() {
     this.isRunning = false;
-    if (this.audioEl) {
-      this.audioEl.pause();
-      this.audioEl.currentTime = 0;
+    if (this.activeSource) {
+      try {
+        this.activeSource.stop();
+        this.activeSource.disconnect();
+      } catch {
+        // ignore stop race
+      }
+      this.activeSource = null;
     }
   }
 }

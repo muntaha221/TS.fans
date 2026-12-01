@@ -49,6 +49,14 @@ const api = {
       if (url === '/fans' || url === '/fans/') {
         return createMockResponse(discographyService.getFans());
       }
+      if (url === '/karaoke/covers') {
+        try {
+          const raw = localStorage.getItem('swiftay_vocal_covers_v1');
+          return createMockResponse(raw ? JSON.parse(raw) : []);
+        } catch {
+          return createMockResponse([]);
+        }
+      }
     }
 
     try {
@@ -95,6 +103,15 @@ const api = {
         return createMockResponse(discographyService.getFans());
       }
 
+      if (url === '/karaoke/covers') {
+        try {
+          const raw = localStorage.getItem('swiftay_vocal_covers_v1');
+          return createMockResponse(raw ? JSON.parse(raw) : []);
+        } catch {
+          return createMockResponse([]);
+        }
+      }
+
       throw err;
     }
   },
@@ -133,6 +150,52 @@ const api = {
         return createMockResponse(newFan, 201);
       }
 
+      if (url === '/karaoke/instrumental') {
+        const cleanTitle = (data?.title || '')
+          .replace(/\(Taylor's Version\)/gi, '')
+          .replace(/\(From The Vault\)/gi, '')
+          .replace(/\[.*?\]/g, '')
+          .trim();
+        let originalUrl = data?.previewUrl || null;
+        let instrumentalUrl = null;
+        let separationMode = 'stft_vocal_isolation';
+
+        if (!originalUrl && cleanTitle) {
+          try {
+            const itRes = await fetch(
+              `https://itunes.apple.com/search?term=${encodeURIComponent(`Taylor Swift ${cleanTitle}`)}&entity=song&limit=2`
+            );
+            const itData = await itRes.json();
+            originalUrl = itData?.results?.[0]?.previewUrl || null;
+          } catch {
+            // fallback
+          }
+        }
+
+        return createMockResponse({
+          title: cleanTitle,
+          originalUrl,
+          instrumentalUrl,
+          separationMode,
+        });
+      }
+
+      if (url === '/karaoke/covers') {
+        const newCover = {
+          _id: 'cover_' + Date.now(),
+          ...data,
+          createdAt: new Date().toISOString(),
+        };
+        try {
+          const existing = JSON.parse(localStorage.getItem('swiftay_vocal_covers_v1') || '[]');
+          const trimmed = [newCover, ...existing].slice(0, 8);
+          localStorage.setItem('swiftay_vocal_covers_v1', JSON.stringify(trimmed));
+        } catch {
+          // localStorage quota exceeded on large wav; return metadata for current session
+        }
+        return createMockResponse(newCover, 201);
+      }
+
       throw err;
     }
   },
@@ -149,6 +212,16 @@ const api = {
     try {
       return await axiosInstance.delete(url, config);
     } catch {
+      if (url.startsWith('/karaoke/covers/')) {
+        const id = url.replace('/karaoke/covers/', '');
+        try {
+          const existing = JSON.parse(localStorage.getItem('swiftay_vocal_covers_v1') || '[]');
+          const next = existing.filter((c) => c._id !== id);
+          localStorage.setItem('swiftay_vocal_covers_v1', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
       return createMockResponse({ message: 'Removed' });
     }
   }

@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import toast from 'react-hot-toast';
+import api from '../api';
 import discographyService from '../services/discographyService';
 import { fetchLiveLyrics } from '../services/lyricsService';
 import karaokeAudioEngine from '../services/karaokeAudioEngine';
+import { mixVocalCover, blobToDataUrl } from '../services/vocalSeparator';
 import { usePlayer } from '../context/PlayerContext';
 import WebGLShaderStage from '../components/WebGLShaderStage';
 
@@ -70,23 +72,33 @@ const SingStudio = () => {
 
   const { isPlaying: globalPlaying, togglePlay: toggleGlobalPlay } = usePlayer();
 
+  // Default to a famous track ("Bad Blood" if available, otherwise first track)
   const [selectedEra, setSelectedEra] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSong, setSelectedSong] = useState(() => allSongs[0] || null);
+  const [selectedSong, setSelectedSong] = useState(
+    () => allSongs.find((s) => s.title.toLowerCase().includes('bad blood')) || allSongs[0] || null
+  );
   const [paragraphs, setParagraphs] = useState([]);
   const [selectedIndices, setSelectedIndices] = useState([]);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
 
+  // Instrumental isolation status
+  const [prepProgress, setPrepProgress] = useState(0);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [instrumentalPreviewUrl, setInstrumentalPreviewUrl] = useState(null);
+  const [separationLabel, setSeparationLabel] = useState('');
+  const [prepError, setPrepError] = useState('');
+
   // Singing session state
   const [backingMode, setBackingMode] = useState('instrumental'); // 'instrumental' | 'guide'
-  const [backingVolume, setBackingVolume] = useState(0.65);
+  const [backingVolume, setBackingVolume] = useState(0.75);
   const [paceMultiplier, setPaceMultiplier] = useState(1.0);
-  const [countdown, setCountdown] = useState(null); // null | 3 | 2 | 1
-  const [sessionState, setSessionState] = useState('idle'); // 'idle' | 'countdown' | 'singing' | 'finished'
+  const [countdown, setCountdown] = useState(null);
+  const [sessionState, setSessionState] = useState('idle'); // 'idle' | 'preparing' | 'countdown' | 'singing' | 'mixing' | 'finished'
 
   // Synced karaoke line tracking
   const [activeLineIdx, setActiveLineIdx] = useState(0);
-  const [lineProgress, setLineProgress] = useState(0); // 0..100
+  const [lineProgress, setLineProgress] = useState(0);
   const [vocalScore, setVocalScore] = useState(0);
   const [syncScore, setSyncScore] = useState(0);
 
@@ -95,20 +107,29 @@ const SingStudio = () => {
   const [micError, setMicError] = useState('');
   const [monitorMic, setMonitorMic] = useState(false);
   const [recordedVoiceUrl, setRecordedVoiceUrl] = useState(null);
-  const [recordedMixUrl, setRecordedMixUrl] = useState(null);
+  const [mixedCoverUrl, setMixedCoverUrl] = useState(null);
+  const [mixedDuration, setMixedDuration] = useState(0);
+
+  // Auto-Sync & Mix calibration controls
+  const [syncOffsetMs, setSyncOffsetMs] = useState(-65);
+  const [mixVoiceGain, setMixVoiceGain] = useState(1.25);
+  const [mixMusicGain, setMixMusicGain] = useState(0.85);
+  const [isRemixing, setIsRemixing] = useState(false);
+
+  // Saved Covers Archive
+  const [singerName, setSingerName] = useState('');
+  const [savingCover, setSavingCover] = useState(false);
+  const [savedCovers, setSavedCovers] = useState([]);
 
   const pageRef = useRef(null);
   const canvasRef = useRef(null);
-  const teleprompterRef = useRef(null);
   const lineRefs = useRef([]);
 
-  // Audio / Mic refs
   const micStreamRef = useRef(null);
   const analyserRef = useRef(null);
   const voiceRecorderRef = useRef(null);
-  const mixRecorderRef = useRef(null);
   const voiceChunksRef = useRef([]);
-  const mixChunksRef = useRef([]);
+  const rawVoiceBlobRef = useRef(null);
   const visualizerRafRef = useRef(null);
   const vocalEnergyAccRef = useRef({ samples: 0, activeSamples: 0 });
   const lineSyncRef = useRef({});
@@ -125,7 +146,6 @@ const SingStudio = () => {
     });
   }, [allSongs, selectedEra, searchQuery]);
 
-  // Build flat karaoke lines from user-selected paragraphs
   const activeLines = useMemo(() => {
     const sorted = [...selectedIndices].sort((a, b) => a - b);
     const flat = [];
@@ -144,23 +164,58 @@ const SingStudio = () => {
     return flat;
   }, [paragraphs, selectedIndices]);
 
-  // Keep activeLineIdxRef in sync for 60fps analyzer loop
+  // Load saved vocal covers from backend/local vault on mount
+  useEffect(() => {
+    api
+      .get('/karaoke/covers')
+      .then((res) => {
+        if (Array.isArray(res.data)) setSavedCovers(res.data);
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     activeLineIdxRef.current = activeLineIdx;
   }, [activeLineIdx]);
 
-  // Cleanup everything on unmount
-  const stopAudioEngines = useCallback(() => {
-    karaokeAudioEngine.stop();
-    [voiceRecorderRef.current, mixRecorderRef.current].forEach((rec) => {
-      if (rec && rec.state !== 'inactive') {
-        try {
-          rec.stop();
-        } catch {
-          // ignore stop race
+  const stopRecordingOnly = useCallback(() => {
+    return new Promise((resolve) => {
+      const rec = voiceRecorderRef.current;
+      if (!rec || rec.state === 'inactive') {
+        resolve(rawVoiceBlobRef.current);
+        return;
+      }
+      rec.onstop = () => {
+        if (voiceChunksRef.current.length > 0) {
+          const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+          rawVoiceBlobRef.current = blob;
+          setRecordedVoiceUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return URL.createObjectURL(blob);
+          });
+          resolve(blob);
+        } else {
+          resolve(null);
         }
+      };
+      try {
+        rec.stop();
+      } catch {
+        resolve(rawVoiceBlobRef.current);
       }
     });
+  }, []);
+
+  const stopAudioEngines = useCallback(() => {
+    karaokeAudioEngine.stop();
+    const rec = voiceRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore stop race
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -173,7 +228,7 @@ const SingStudio = () => {
     };
   }, [stopAudioEngines]);
 
-  // Load lyrics & parse paragraphs whenever selectedSong changes
+  // Load lyrics & check cached instrumental whenever selectedSong changes
   useEffect(() => {
     if (!selectedSong) return;
     let cancelled = false;
@@ -183,14 +238,27 @@ const SingStudio = () => {
     setCountdown(null);
     setActiveLineIdx(0);
     setLineProgress(0);
+    setPrepProgress(0);
+    setPrepError('');
+    rawVoiceBlobRef.current = null;
     setRecordedVoiceUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
-    setRecordedMixUrl((prev) => {
+    setMixedCoverUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
+
+    const cached = karaokeAudioEngine.getPreparedEntry(selectedSong);
+    if (cached) {
+      setInstrumentalPreviewUrl(cached.instrumentalPreviewUrl);
+      setSeparationLabel(cached.modeLabel === 'official_instrumental' ? 'Official Isolated Stem' : 'STFT Spectral Vocal-Removed');
+      setPrepProgress(100);
+    } else {
+      setInstrumentalPreviewUrl(null);
+      setSeparationLabel('');
+    }
 
     const loadLyrics = async () => {
       setLoadingLyrics(true);
@@ -202,7 +270,6 @@ const SingStudio = () => {
       if (cancelled) return;
       const parsed = parseLyricsIntoParagraphs(raw, selectedSong.title);
       setParagraphs(parsed);
-      // Select first 2 paragraphs by default so user can jump right in or pick specific ones
       setSelectedIndices(parsed.slice(0, Math.min(2, parsed.length)).map((p) => p.index));
       setLoadingLyrics(false);
     };
@@ -213,16 +280,14 @@ const SingStudio = () => {
     };
   }, [selectedSong, stopAudioEngines]);
 
-  // GSAP entrance animations
   useGSAP(() => {
     gsap.fromTo(
       '.sing-hero-stagger',
-      { y: 24, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.9, stagger: 0.1, ease: 'power3.out' }
+      { y: 20, opacity: 0.4 },
+      { y: 0, opacity: 1, duration: 0.75, stagger: 0.08, ease: 'power3.out' }
     );
   }, { scope: pageRef });
 
-  // Sync backing volume & vocal-cut mode dynamically
   useEffect(() => {
     karaokeAudioEngine.setVolume(backingVolume);
   }, [backingVolume]);
@@ -231,12 +296,11 @@ const SingStudio = () => {
     karaokeAudioEngine.setVocalCut(backingMode === 'instrumental');
   }, [backingMode]);
 
-  // Sync mic speaker monitoring gain
   useEffect(() => {
     karaokeAudioEngine.setMonitor(monitorMic);
   }, [monitorMic]);
 
-  // Live 60fps Vocal Visualizer Loop
+  // 60fps Live Vocal Spectrum & Per-Line Sync Energy Monitor
   const startVisualizer = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -247,7 +311,7 @@ const SingStudio = () => {
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      const bars = 42;
+      const bars = 44;
       const gap = 4;
       const barWidth = (w - gap * (bars - 1)) / bars;
 
@@ -266,8 +330,7 @@ const SingStudio = () => {
           level = Math.max(0.08, freqData[bin] / 255);
           energySum += freqData[bin];
         } else if (sessionState === 'singing') {
-          // Gentle visual idle pulse when mic isn't connected
-          level = 0.14 + Math.abs(Math.sin(performance.now() * 0.004 + i * 0.35)) * 0.28;
+          level = 0.14 + Math.abs(Math.sin(performance.now() * 0.004 + i * 0.35)) * 0.25;
         }
 
         const barH = Math.max(6, level * (h - 10));
@@ -320,22 +383,50 @@ const SingStudio = () => {
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: false,
         },
       });
       micStreamRef.current = stream;
 
-      const { analyser } = karaokeAudioEngine.attachMicrophone(stream, monitorMic);
+      const analyser = karaokeAudioEngine.attachMicrophone(stream, monitorMic);
       analyserRef.current = analyser;
 
       setMicReady(true);
       setMicError('');
-      toast.success('Studio microphone live');
+      toast.success('Studio microphone calibrated');
       return true;
     } catch (err) {
-      setMicError(err?.message || 'Microphone access denied — running in Lyrics Practice Mode.');
-      toast('Microphone unavailable — practice with backing track & lyrics!', { icon: '🎙️' });
+      setMicError(err?.message || 'Microphone access denied — running in Lyric Practice Mode.');
+      toast('Microphone permission unavailable — playing isolated music & lyrics');
       return false;
+    }
+  };
+
+  const prepareInstrumentalTrack = async () => {
+    if (!selectedSong) return null;
+    const existing = karaokeAudioEngine.getPreparedEntry(selectedSong);
+    if (existing) return existing;
+
+    setIsPreparing(true);
+    setPrepError('');
+    setPrepProgress(5);
+    try {
+      const entry = await karaokeAudioEngine.prepareSong(selectedSong, (pct) => {
+        setPrepProgress(pct);
+      });
+      setInstrumentalPreviewUrl(entry.instrumentalPreviewUrl);
+      setSeparationLabel(
+        entry.modeLabel === 'official_instrumental'
+          ? 'Official Isolated Stem'
+          : 'STFT Spectral Vocal-Removed'
+      );
+      return entry;
+    } catch (err) {
+      setPrepError(err?.message || 'Could not isolate instrumental for this track.');
+      toast.error(err?.message || 'Could not isolate track audio');
+      return null;
+    } finally {
+      setIsPreparing(false);
     }
   };
 
@@ -347,6 +438,7 @@ const SingStudio = () => {
     vocalEnergyAccRef.current = { samples: 0, activeSamples: 0 };
     lineSyncRef.current = {};
     activeLineIdxRef.current = 0;
+    rawVoiceBlobRef.current = null;
     setActiveLineIdx(0);
     setLineProgress(0);
     setVocalScore(0);
@@ -355,82 +447,58 @@ const SingStudio = () => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
-    setRecordedMixUrl((prev) => {
+    setMixedCoverUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
 
-    // Request mic if not ready yet
-    if (!micReady) {
-      await enableMicrophone();
-    }
+    const autoOffset = karaokeAudioEngine.getAutoLatencyOffsetMs();
+    setSyncOffsetMs(autoOffset);
 
-    // Record Voice-Only Take + Full Studio Mix (Voice + Exact Backing Music)
-    if (typeof MediaRecorder !== 'undefined') {
-      if (micStreamRef.current) {
-        try {
-          voiceChunksRef.current = [];
-          const voiceRec = new MediaRecorder(micStreamRef.current);
-          voiceRec.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) voiceChunksRef.current.push(e.data);
-          };
-          voiceRec.onstop = () => {
-            if (voiceChunksRef.current.length > 0) {
-              const blob = new Blob(voiceChunksRef.current, { type: voiceRec.mimeType || 'audio/webm' });
-              setRecordedVoiceUrl(URL.createObjectURL(blob));
-            }
-          };
-          voiceRecorderRef.current = voiceRec;
-          voiceRec.start(250);
-        } catch {
-          // voice recorder unsupported
-        }
-      }
-
-      const mixStream = karaokeAudioEngine.getMixStream();
-      if (mixStream) {
-        try {
-          mixChunksRef.current = [];
-          const mixRec = new MediaRecorder(mixStream);
-          mixRec.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) mixChunksRef.current.push(e.data);
-          };
-          mixRec.onstop = () => {
-            if (mixChunksRef.current.length > 0) {
-              const blob = new Blob(mixChunksRef.current, { type: mixRec.mimeType || 'audio/webm' });
-              setRecordedMixUrl(URL.createObjectURL(blob));
-            }
-          };
-          mixRecorderRef.current = mixRec;
-          mixRec.start(250);
-        } catch {
-          // mix recorder unsupported
-        }
+    if (micStreamRef.current && typeof MediaRecorder !== 'undefined') {
+      try {
+        voiceChunksRef.current = [];
+        const voiceRec = new MediaRecorder(micStreamRef.current);
+        voiceRec.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) voiceChunksRef.current.push(e.data);
+        };
+        voiceRecorderRef.current = voiceRec;
+        voiceRec.start(150);
+      } catch {
+        // unsupported MediaRecorder
       }
     }
 
-    // Launch exact song audio with real-time Web Audio stereo vocal cancellation
     karaokeAudioEngine.setVolume(backingVolume);
-    const started = await karaokeAudioEngine.start(selectedSong, backingMode === 'instrumental');
-    if (!started) {
-      toast('Audio preview unavailable for this track — singing with lyric teleprompter');
-    }
-
+    karaokeAudioEngine.startBufferPlayback(backingMode === 'instrumental', 0);
     setSessionState('singing');
   };
 
-  const handleStartSingingClick = () => {
+  const handleStartSingingClick = async () => {
     if (activeLines.length === 0) {
       toast.error('Select at least one paragraph to sing.');
       return;
     }
-    if (sessionState === 'countdown' || sessionState === 'singing') return;
+    if (sessionState !== 'idle' && sessionState !== 'finished') return;
+
+    // 1. Prepare exact isolated instrumental BEFORE countdown
+    setSessionState('preparing');
+    const entry = await prepareInstrumentalTrack();
+    if (!entry) {
+      setSessionState('idle');
+      return;
+    }
+
+    // 2. Ensure microphone permission cleanly before starting countdown
+    if (!micReady) {
+      await enableMicrophone();
+    }
 
     setSessionState('countdown');
     setCountdown(3);
   };
 
-  // GSAP 3-2-1 Countdown Effect
+  // GSAP 3-2-1 Countdown
   useEffect(() => {
     if (sessionState !== 'countdown' || countdown === null) return;
 
@@ -438,7 +506,7 @@ const SingStudio = () => {
     if (el) {
       gsap.fromTo(
         el,
-        { scale: 1.7, opacity: 0 },
+        { scale: 1.65, opacity: 0 },
         { scale: 1, opacity: 1, duration: 0.55, ease: 'expo.out' }
       );
     }
@@ -456,8 +524,45 @@ const SingStudio = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionState, countdown]);
 
-  const finishSingingSession = useCallback(() => {
-    stopAudioEngines();
+  const runMasterMix = useCallback(
+    async (offsetMs = syncOffsetMs, vGain = mixVoiceGain, mGain = mixMusicGain) => {
+      const entry = karaokeAudioEngine.getPreparedEntry(selectedSong);
+      const voiceBlob = rawVoiceBlobRef.current;
+      if (!entry || !voiceBlob) return null;
+
+      setIsRemixing(true);
+      try {
+        const result = await mixVocalCover({
+          instrumentalBuffer: entry.instrumentalBuffer,
+          voiceBlob,
+          syncOffsetMs: offsetMs,
+          instrumentalGain: mGain,
+          voiceGain: vGain,
+          reverbAmount: 0.16,
+          loopBacking: true,
+        });
+
+        setMixedCoverUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return result.url;
+        });
+        setMixedDuration(result.durationSec);
+        return result;
+      } catch (err) {
+        console.error('Failed to mix vocal cover:', err);
+        toast.error('Could not render mixed track');
+        return null;
+      } finally {
+        setIsRemixing(false);
+      }
+    },
+    [selectedSong, syncOffsetMs, mixVoiceGain, mixMusicGain]
+  );
+
+  const finishSingingSession = useCallback(async () => {
+    karaokeAudioEngine.stop();
+    setSessionState('mixing');
+
     const { samples, activeSamples } = vocalEnergyAccRef.current;
     const ratio = samples > 0 ? activeSamples / samples : 0;
     const lineEntries = Object.values(lineSyncRef.current);
@@ -465,14 +570,21 @@ const SingStudio = () => {
     const syncRatio = lineEntries.length > 0 ? syncedLines / lineEntries.length : 0;
 
     if (micReady && samples > 0) {
-      setSyncScore(Math.min(99, Math.max(45, Math.round(52 + syncRatio * 47))));
-      setVocalScore(Math.min(99, Math.max(50, Math.round(55 + ratio * 44))));
+      setSyncScore(Math.min(99, Math.max(48, Math.round(52 + syncRatio * 47))));
+      setVocalScore(Math.min(99, Math.max(52, Math.round(55 + ratio * 44))));
     } else {
       setSyncScore(0);
       setVocalScore(0);
     }
+
+    const voiceBlob = await stopRecordingOnly();
+    if (voiceBlob) {
+      await runMasterMix(syncOffsetMs, mixVoiceGain, mixMusicGain);
+      toast.success('Voice auto-synced and mixed with exact instrumental');
+    }
+
     setSessionState('finished');
-  }, [stopAudioEngines, micReady]);
+  }, [micReady, stopRecordingOnly, runMasterMix, syncOffsetMs, mixVoiceGain, mixMusicGain]);
 
   // Synchronized Karaoke Line & Sweep Timer while singing
   useEffect(() => {
@@ -509,7 +621,6 @@ const SingStudio = () => {
     };
   }, [sessionState, activeLineIdx, activeLines, paceMultiplier, finishSingingSession]);
 
-  // Keep active karaoke lyric centered smoothly
   useEffect(() => {
     if (sessionState !== 'singing') return;
     const target = lineRefs.current[activeLineIdx];
@@ -518,20 +629,50 @@ const SingStudio = () => {
     }
   }, [activeLineIdx, sessionState]);
 
+  const handleSaveCover = async () => {
+    if (!mixedCoverUrl || !selectedSong) return;
+    setSavingCover(true);
+    try {
+      const resp = await fetch(mixedCoverUrl);
+      const wavBlob = await resp.blob();
+      const dataUrl = await blobToDataUrl(wavBlob);
+
+      const res = await api.post('/karaoke/covers', {
+        songId: selectedSong._id,
+        songTitle: selectedSong.title,
+        albumTitle: selectedSong.albumTitle,
+        albumCover: selectedSong.albumCover,
+        singerName: singerName.trim() || 'Guest Swiftie',
+        syncScore,
+        vocalScore,
+        syncOffsetMs,
+        durationSec: Math.round(mixedDuration),
+        audioDataUrl: dataUrl,
+      });
+
+      setSavedCovers((prev) => [res.data, ...prev]);
+      toast.success('Vocal cover saved cleanly');
+    } catch {
+      toast.error('Could not save cover');
+    } finally {
+      setSavingCover(false);
+    }
+  };
+
   const toggleParagraph = (index) => {
-    if (sessionState === 'singing') return;
+    if (sessionState === 'singing' || sessionState === 'mixing') return;
     setSelectedIndices((prev) =>
       prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
     );
   };
 
   const selectAllParagraphs = () => {
-    if (sessionState === 'singing') return;
+    if (sessionState === 'singing' || sessionState === 'mixing') return;
     setSelectedIndices(paragraphs.map((p) => p.index));
   };
 
   const selectChorusOnly = () => {
-    if (sessionState === 'singing') return;
+    if (sessionState === 'singing' || sessionState === 'mixing') return;
     const chorusIndices = paragraphs
       .filter((p) => p.label.toLowerCase().includes('chorus'))
       .map((p) => p.index);
@@ -558,16 +699,16 @@ const SingStudio = () => {
         <header className="sing-hero-stagger mb-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div>
             <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full water-surface-clear mb-4">
-              <span className="w-2 h-2 rounded-full bg-[#f1e8d3] animate-pulse" />
-              <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#f1e8d3]">
-                StarMaker Vocal Booth
+              <span className="w-2 h-2 rounded-full bg-[#e6dec8] animate-pulse" />
+              <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#e6dec8]">
+                Karaoke &amp; Vocal Cover Studio
               </span>
             </div>
             <h1 className="text-4xl sm:text-6xl font-black tracking-tight text-white">
               Sing Her <span className="text-champagne">Songs</span>
             </h1>
-            <p className="text-slate-200/85 text-sm sm:text-base mt-2.5 max-w-2xl font-light leading-relaxed">
-              Choose any Taylor Swift song, select the exact paragraphs you want to perform, sing with pure instrumental background music on your mic, and replay your take.
+            <p className="text-slate-300/90 text-sm sm:text-base mt-2.5 max-w-2xl font-light leading-relaxed">
+              Select any Taylor Swift song. Our STFT vocal isolator strips out lead vocals from the exact original track so only your voice leads—then auto-syncs and masters your final vocal cover.
             </p>
           </div>
 
@@ -577,7 +718,7 @@ const SingStudio = () => {
               onClick={enableMicrophone}
               className={`px-5 py-2.5 rounded-full text-xs font-bold uppercase tracking-[0.16em] transition-all flex items-center gap-2 ${
                 micReady
-                  ? 'bg-emerald-400/20 border border-emerald-300/50 text-emerald-200'
+                  ? 'bg-emerald-400/15 border border-emerald-300/45 text-emerald-200'
                   : 'water-surface-clear text-white hover:border-white/40'
               }`}
             >
@@ -594,10 +735,10 @@ const SingStudio = () => {
                 onClick={() => setMonitorMic((v) => !v)}
                 className={`px-4 py-2.5 rounded-full text-xs font-semibold uppercase tracking-[0.14em] border transition-all ${
                   monitorMic
-                    ? 'bg-white text-[#101426] border-white'
+                    ? 'bg-white text-[#07080f] border-white'
                     : 'water-surface-clear text-slate-200 hover:text-white'
                 }`}
-                title="Use headphones before enabling live speaker monitor to avoid echo"
+                title="Recommended with headphones only to avoid feedback"
               >
                 {monitorMic ? 'Headphone Monitor: On' : 'Monitor: Off'}
               </button>
@@ -611,27 +752,25 @@ const SingStudio = () => {
           </div>
         )}
 
-        {/* Main Studio Grid: Song Catalog (Left) + Vocal Booth (Right) */}
+        {/* Main Studio Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-          {/* LEFT: ALL SONGS SELECTOR */}
+          {/* LEFT: SONG LIST */}
           <aside className="sing-hero-stagger lg:col-span-4 rounded-3xl water-surface p-5 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-bold text-white tracking-tight">Song Catalog</h2>
-              <span className="text-[11px] font-mono text-[#f1e8d3]">{filteredSongs.length} Tracks</span>
+              <span className="text-[11px] font-mono text-[#e6dec8]">{filteredSongs.length} Tracks</span>
             </div>
 
-            {/* Search */}
             <div className="relative mb-3.5">
               <input
                 type="text"
-                placeholder="Search any song or era..."
+                placeholder="Search any song (e.g., Bad Blood)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl bg-white/[0.07] border border-white/[0.15] text-sm text-white placeholder-slate-400 focus:outline-none focus:border-[#f1e8d3]/60"
+                className="w-full px-4 py-2.5 rounded-xl bg-white/[0.06] border border-white/[0.14] text-sm text-white placeholder-slate-400 focus:outline-none focus:border-[#e6dec8]/60"
               />
             </div>
 
-            {/* Era Filter Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-3 hide-scrollbar">
               {['All', ...albums.map((a) => a.title)].map((era) => (
                 <button
@@ -640,8 +779,8 @@ const SingStudio = () => {
                   onClick={() => setSelectedEra(era)}
                   className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
                     selectedEra === era
-                      ? 'bg-white text-[#101426]'
-                      : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.14]'
+                      ? 'bg-white text-[#07080f]'
+                      : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.12]'
                   }`}
                 >
                   {era === 'All' ? 'All Eras' : era.replace(" (Taylor's Version)", '')}
@@ -649,8 +788,7 @@ const SingStudio = () => {
               ))}
             </div>
 
-            {/* Scrollable Song List */}
-            <div className="max-h-[480px] lg:max-h-[600px] overflow-y-auto space-y-2 pr-1">
+            <div className="max-h-[480px] lg:max-h-[640px] overflow-y-auto space-y-2 pr-1">
               {filteredSongs.map((song) => {
                 const isSelected = selectedSong?._id === song._id;
                 return (
@@ -660,8 +798,8 @@ const SingStudio = () => {
                     onClick={() => setSelectedSong(song)}
                     className={`w-full text-left flex items-center gap-3 p-2.5 rounded-2xl transition-all border ${
                       isSelected
-                        ? 'bg-white/[0.16] border-[#f1e8d3]/60 shadow-lg'
-                        : 'bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.09]'
+                        ? 'bg-white/[0.14] border-[#e6dec8]/60 shadow-lg'
+                        : 'bg-white/[0.025] border-white/[0.06] hover:bg-white/[0.08]'
                     }`}
                   >
                     <img
@@ -673,9 +811,9 @@ const SingStudio = () => {
                     />
                     <div className="min-w-0 flex-grow">
                       <div className="text-sm font-bold text-white truncate">{song.title}</div>
-                      <div className="text-[11px] text-slate-300/80 truncate">{song.albumTitle}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{song.albumTitle}</div>
                     </div>
-                    <span className="text-[10px] font-mono text-[#f1e8d3] flex-shrink-0">
+                    <span className="text-[10px] font-mono text-[#e6dec8] flex-shrink-0">
                       {song.duration || '3:30'}
                     </span>
                   </button>
@@ -684,68 +822,121 @@ const SingStudio = () => {
             </div>
           </aside>
 
-          {/* RIGHT: VOCAL BOOTH & PARAGRAPH KARAOKE STAGE */}
+          {/* RIGHT: VOCAL ISOLATION, KARAOKE BOOTH & MIXER */}
           <section className="sing-hero-stagger lg:col-span-8 space-y-6">
             {selectedSong && (
               <>
-                {/* Selected Track Stage Header & Controls */}
                 <div className="rounded-3xl water-surface water-caustic p-5 sm:p-7">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pb-6 border-b border-white/[0.12]">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pb-6 border-b border-white/[0.1]">
                     <div className="flex items-center gap-4">
                       <img
                         src={selectedSong.albumCover || '/hero.jpg'}
                         alt={selectedSong.title}
                         onError={(e) => { e.currentTarget.src = '/hero.jpg'; }}
-                        className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-white/20 shadow-xl"
+                        className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-white/20 shadow-xl flex-shrink-0"
                       />
                       <div>
-                        <div className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#f1e8d3]">
+                        <div className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#e6dec8]">
                           {selectedSong.albumTitle}
                         </div>
                         <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-0.5">
                           {selectedSong.title}
                         </h2>
                         <div className="text-xs text-slate-300 mt-1">
-                          {selectedIndices.length} of {paragraphs.length} paragraphs selected
+                          {selectedIndices.length} of {paragraphs.length} paragraphs queued
+                          {separationLabel ? ` • ${separationLabel}` : ''}
                         </div>
                       </div>
                     </div>
 
-                    {/* Start / Stop Singing Button */}
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {!instrumentalPreviewUrl && (
+                        <button
+                          type="button"
+                          onClick={prepareInstrumentalTrack}
+                          disabled={isPreparing || sessionState === 'singing'}
+                          className="px-4 py-3 rounded-full water-surface-clear text-xs font-semibold uppercase tracking-[0.14em] text-[#e6dec8] hover:text-white disabled:opacity-50"
+                        >
+                          {isPreparing ? `Isolating ${prepProgress}%` : 'Strip Lead Vocals'}
+                        </button>
+                      )}
+
                       {sessionState === 'singing' ? (
                         <button
                           type="button"
                           onClick={finishSingingSession}
-                          className="px-6 py-3.5 rounded-full bg-rose-400 text-[#0c0e1c] font-bold text-xs uppercase tracking-[0.18em] hover:bg-rose-300 transition-all shadow-lg flex items-center gap-2"
+                          className="px-6 py-3.5 rounded-full bg-rose-400 text-[#07080f] font-bold text-xs uppercase tracking-[0.18em] hover:bg-rose-300 transition-all shadow-lg flex items-center gap-2"
                         >
-                          <span className="w-2.5 h-2.5 rounded-sm bg-[#0c0e1c]" />
-                          <span>Finish &amp; Review</span>
+                          <span className="w-2.5 h-2.5 rounded-sm bg-[#07080f]" />
+                          <span>Finish &amp; Auto-Mix</span>
                         </button>
                       ) : (
                         <button
                           type="button"
                           onClick={handleStartSingingClick}
-                          disabled={loadingLyrics || sessionState === 'countdown'}
-                          className="px-7 py-3.5 rounded-full bg-[#f5f2eb] text-[#0c0e1c] font-bold text-xs uppercase tracking-[0.18em] hover:bg-white transition-all shadow-[0_12px_36px_-8px_rgba(255,255,255,0.45)] flex items-center gap-2 disabled:opacity-50"
+                          disabled={loadingLyrics || sessionState === 'preparing' || sessionState === 'countdown' || sessionState === 'mixing'}
+                          className="px-7 py-3.5 rounded-full bg-[#f5f2eb] text-[#07080f] font-bold text-xs uppercase tracking-[0.18em] hover:bg-white transition-all shadow-[0_12px_36px_-8px_rgba(255,255,255,0.38)] flex items-center gap-2 disabled:opacity-50"
                         >
                           <svg className="w-4 h-4 fill-current" viewBox="0 0 20 20">
                             <path d="M6.3 2.841A1.5 1.5 0 004 4.11v11.78a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />
                           </svg>
-                          <span>{sessionState === 'finished' ? 'Sing Again' : 'Start Singing'}</span>
+                          <span>
+                            {sessionState === 'preparing'
+                              ? `Preparing ${prepProgress}%`
+                              : sessionState === 'mixing'
+                              ? 'Mixing Cover...'
+                              : sessionState === 'finished'
+                              ? 'Sing Again'
+                              : 'Start Singing'}
+                          </span>
                         </button>
                       )}
                     </div>
                   </div>
 
+                  {/* Separation Progress Bar or Isolated Backing Preview */}
+                  {isPreparing && (
+                    <div className="mt-4 space-y-1.5">
+                      <div className="flex justify-between text-[11px] text-[#e6dec8]">
+                        <span>Separating lead vocals from exact song audio (STFT Spectral Engine)...</span>
+                        <span className="font-mono">{prepProgress}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#e6dec8] via-[#a78bfa] to-[#7dd3fc] transition-all duration-150"
+                          style={{ width: `${prepProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {prepError && (
+                    <div className="mt-4 px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-400/30 text-xs text-rose-200">
+                      {prepError}
+                    </div>
+                  )}
+
+                  {instrumentalPreviewUrl && !isPreparing && (
+                    <div className="mt-4 p-3.5 rounded-2xl bg-[#06070c]/80 border border-white/[0.1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-300">
+                          Isolated Instrumental Ready
+                        </div>
+                        <div className="text-xs text-slate-300">
+                          Preview exact song backing track with lead vocals stripped
+                        </div>
+                      </div>
+                      <audio controls src={instrumentalPreviewUrl} className="h-9 w-full sm:w-64" />
+                    </div>
+                  )}
+
                   {/* Studio Mix & Pace Controls */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-5 pt-5 items-center">
-                    {/* Backing Track Mode */}
                     <div className="md:col-span-6">
                       <span className="block text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-300 mb-2">
                         Background Music Mode
                       </span>
-                      <div className="inline-flex flex-wrap p-1 rounded-full bg-white/[0.06] border border-white/[0.12]">
+                      <div className="inline-flex flex-wrap p-1 rounded-full bg-white/[0.05] border border-white/[0.12]">
                         <button
                           type="button"
                           onClick={() => setBackingMode('instrumental')}
@@ -771,11 +962,10 @@ const SingStudio = () => {
                       </div>
                     </div>
 
-                    {/* Backing Music Volume */}
                     <div className="md:col-span-3">
                       <div className="flex justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300 mb-2">
                         <span>Music Vol</span>
-                        <span className="font-mono text-[#f1e8d3]">{Math.round(backingVolume * 100)}%</span>
+                        <span className="font-mono text-[#e6dec8]">{Math.round(backingVolume * 100)}%</span>
                       </div>
                       <input
                         type="range"
@@ -784,11 +974,10 @@ const SingStudio = () => {
                         step="0.05"
                         value={backingVolume}
                         onChange={(e) => setBackingVolume(parseFloat(e.target.value))}
-                        className="w-full accent-[#f1e8d3] cursor-pointer"
+                        className="w-full accent-[#e6dec8] cursor-pointer"
                       />
                     </div>
 
-                    {/* Lyric Tempo Pace */}
                     <div className="md:col-span-3">
                       <span className="block text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-300 mb-2">
                         Lyric Scroll Pace
@@ -801,7 +990,7 @@ const SingStudio = () => {
                             onClick={() => setPaceMultiplier(pace)}
                             className={`px-3 py-1.5 rounded-full text-[11px] font-mono font-semibold border transition-all ${
                               paceMultiplier === pace
-                                ? 'bg-white text-[#101426] border-white'
+                                ? 'bg-white text-[#07080f] border-white'
                                 : 'bg-white/[0.05] text-slate-300 border-white/[0.12] hover:text-white'
                             }`}
                           >
@@ -812,9 +1001,9 @@ const SingStudio = () => {
                     </div>
                   </div>
 
-                  {/* Real-time 60fps Vocal Visualizer Canvas */}
-                  <div className="mt-5 rounded-2xl bg-[#0e1326]/65 border border-white/[0.12] p-3">
-                    <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-slate-300/80 mb-2 px-1">
+                  {/* 60fps Live Vocal Visualizer */}
+                  <div className="mt-5 rounded-2xl bg-[#05060a]/85 border border-white/[0.1] p-3">
+                    <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-slate-400 mb-2 px-1">
                       <span>{micReady ? 'Live Vocal Spectrum' : 'Studio Rhythm Monitor'}</span>
                       <span>
                         {sessionState === 'singing'
@@ -822,22 +1011,22 @@ const SingStudio = () => {
                           : 'Ready'}
                       </span>
                     </div>
-                    <canvas ref={canvasRef} width={720} height={64} className="w-full h-14 block" />
+                    <canvas ref={canvasRef} width={720} height={60} className="w-full h-14 block" />
                   </div>
                 </div>
 
-                {/* POST-SING RECORDING & STARMAKER SYNC SCORE CARD */}
+                {/* POST-SING AUTO-SYNCED & MIXED COVER REVIEW CARD */}
                 {sessionState === 'finished' && (
-                  <div className="rounded-3xl water-surface p-6 border border-[#f1e8d3]/35 space-y-5">
+                  <div className="rounded-3xl water-surface p-6 border border-[#e6dec8]/35 space-y-5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#f1e8d3]">
-                          StarMaker Stage Review
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#e6dec8]">
+                          Auto-Synced Final Vocal Cover
                         </span>
                         <h3 className="text-2xl font-black text-white mt-0.5">
                           {micReady ? (
                             <>
-                              Rank:{' '}
+                              StarMaker Rank:{' '}
                               <span className="text-champagne">
                                 {syncScore >= 92 ? 'SSS' : syncScore >= 82 ? 'S+' : syncScore >= 70 ? 'S' : 'A'}
                               </span>
@@ -850,15 +1039,15 @@ const SingStudio = () => {
 
                       {micReady && (
                         <div className="flex items-center gap-3">
-                          <div className="px-4 py-2 rounded-2xl bg-white/[0.06] border border-white/[0.12] text-center">
+                          <div className="px-4 py-2 rounded-2xl bg-white/[0.05] border border-white/[0.12] text-center">
                             <div className="text-lg font-black font-mono text-[#7dd3fc]">{syncScore}%</div>
-                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-300">
+                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">
                               Lyric Sync
                             </div>
                           </div>
-                          <div className="px-4 py-2 rounded-2xl bg-white/[0.06] border border-white/[0.12] text-center">
-                            <div className="text-lg font-black font-mono text-[#f1e8d3]">{vocalScore}%</div>
-                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-300">
+                          <div className="px-4 py-2 rounded-2xl bg-white/[0.05] border border-white/[0.12] text-center">
+                            <div className="text-lg font-black font-mono text-[#e6dec8]">{vocalScore}%</div>
+                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">
                               Vocal Energy
                             </div>
                           </div>
@@ -866,47 +1055,134 @@ const SingStudio = () => {
                       )}
                     </div>
 
-                    {recordedMixUrl || recordedVoiceUrl ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {recordedMixUrl && (
-                          <div className="p-4 rounded-2xl bg-[#07080f]/80 border border-white/[0.12] space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold text-white">
-                                Full Studio Mix (Voice + Music)
-                              </span>
-                              <a
-                                href={recordedMixUrl}
-                                download={`${selectedSong.title.replace(/\s+/g, '_')}_studio_mix.webm`}
-                                className="text-[11px] font-semibold text-[#f1e8d3] hover:text-white underline"
-                              >
-                                Download
-                              </a>
+                    {mixedCoverUrl || recordedVoiceUrl ? (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {mixedCoverUrl && (
+                            <div className="p-4 rounded-2xl bg-[#05060b]/90 border border-[#e6dec8]/25 space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-white">
+                                  Final Mixed Cover (Voice + Exact Music)
+                                </span>
+                                <a
+                                  href={mixedCoverUrl}
+                                  download={`${selectedSong.title.replace(/\s+/g, '_')}_Vocal_Cover.wav`}
+                                  className="text-[11px] font-semibold text-[#e6dec8] hover:text-white underline"
+                                >
+                                  Download WAV
+                                </a>
+                              </div>
+                              <audio controls src={mixedCoverUrl} className="w-full h-10" />
                             </div>
-                            <audio controls src={recordedMixUrl} className="w-full h-10" />
-                          </div>
-                        )}
+                          )}
 
-                        {recordedVoiceUrl && (
-                          <div className="p-4 rounded-2xl bg-[#07080f]/80 border border-white/[0.12] space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold text-slate-200">
-                                Your Voice Only
-                              </span>
-                              <a
-                                href={recordedVoiceUrl}
-                                download={`${selectedSong.title.replace(/\s+/g, '_')}_voice.webm`}
-                                className="text-[11px] font-semibold text-[#c4b5fd] hover:text-white underline"
-                              >
-                                Download
-                              </a>
+                          {recordedVoiceUrl && (
+                            <div className="p-4 rounded-2xl bg-[#05060b]/90 border border-white/[0.12] space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-slate-200">
+                                  Raw Mic Voice Only
+                                </span>
+                                <a
+                                  href={recordedVoiceUrl}
+                                  download={`${selectedSong.title.replace(/\s+/g, '_')}_voice.webm`}
+                                  className="text-[11px] font-semibold text-[#c4b5fd] hover:text-white underline"
+                                >
+                                  Download Voice
+                                </a>
+                              </div>
+                              <audio controls src={recordedVoiceUrl} className="w-full h-10" />
                             </div>
-                            <audio controls src={recordedVoiceUrl} className="w-full h-10" />
+                          )}
+                        </div>
+
+                        {/* Latency Alignment & Mix Balance Controls */}
+                        {mixedCoverUrl && (
+                          <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+                              <div>
+                                <div className="flex justify-between text-[10px] uppercase tracking-[0.18em] text-slate-300 mb-1.5">
+                                  <span>Auto-Sync Offset</span>
+                                  <span className="font-mono text-[#7dd3fc]">{syncOffsetMs} ms</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="-350"
+                                  max="350"
+                                  step="15"
+                                  value={syncOffsetMs}
+                                  onChange={(e) => setSyncOffsetMs(parseInt(e.target.value, 10))}
+                                  className="w-full accent-[#7dd3fc]"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex justify-between text-[10px] uppercase tracking-[0.18em] text-slate-300 mb-1.5">
+                                  <span>Voice Level</span>
+                                  <span className="font-mono text-[#e6dec8]">{Math.round(mixVoiceGain * 100)}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="0.5"
+                                  max="2.0"
+                                  step="0.05"
+                                  value={mixVoiceGain}
+                                  onChange={(e) => setMixVoiceGain(parseFloat(e.target.value))}
+                                  className="w-full accent-[#e6dec8]"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex justify-between text-[10px] uppercase tracking-[0.18em] text-slate-300 mb-1.5">
+                                  <span>Music Level</span>
+                                  <span className="font-mono text-[#c4b5fd]">{Math.round(mixMusicGain * 100)}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="0.2"
+                                  max="1.5"
+                                  step="0.05"
+                                  value={mixMusicGain}
+                                  onChange={(e) => setMixMusicGain(parseFloat(e.target.value))}
+                                  className="w-full accent-[#c4b5fd]"
+                                />
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => runMasterMix(syncOffsetMs, mixVoiceGain, mixMusicGain)}
+                                  disabled={isRemixing}
+                                  className="w-full py-2.5 px-4 rounded-xl water-surface-clear text-xs font-bold uppercase tracking-[0.14em] text-white hover:border-white/40 disabled:opacity-50"
+                                >
+                                  {isRemixing ? 'Re-Mixing...' : 'Re-Sync & Mix'}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Save Cover to Archive */}
+                            <div className="pt-3 border-t border-white/[0.08] flex flex-col sm:flex-row gap-3">
+                              <input
+                                type="text"
+                                placeholder="Your artist / fan name"
+                                value={singerName}
+                                onChange={(e) => setSingerName(e.target.value)}
+                                className="flex-grow px-4 py-2.5 rounded-xl bg-white/[0.05] border border-white/[0.12] text-sm text-white placeholder-slate-400 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleSaveCover}
+                                disabled={savingCover}
+                                className="px-6 py-2.5 rounded-xl bg-[#f5f2eb] text-[#07080f] font-bold text-xs uppercase tracking-[0.16em] hover:bg-white transition-all disabled:opacity-50"
+                              >
+                                {savingCover ? 'Saving...' : 'Save Vocal Cover'}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
                     ) : (
                       <p className="text-xs text-slate-300">
-                        Tip: Enable your microphone before singing to score real-time lyric synchronization, listen to your voice + music mix, and download your recording.
+                        Enable your microphone before singing to record your voice, auto-sync it with the isolated backing track, and download your cover.
                       </p>
                     )}
                   </div>
@@ -919,8 +1195,8 @@ const SingStudio = () => {
                       <h3 className="text-lg font-bold text-white tracking-tight">
                         1. Select Paragraphs to Sing
                       </h3>
-                      <p className="text-xs text-slate-300/80 mt-0.5">
-                        Tap any stanza below to include or focus on just that part of the song.
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Tap any stanza below to sing a single section or the whole song.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -934,7 +1210,7 @@ const SingStudio = () => {
                       <button
                         type="button"
                         onClick={selectChorusOnly}
-                        className="px-3.5 py-1.5 rounded-full water-surface-clear text-[11px] font-semibold text-[#f1e8d3] hover:text-white"
+                        className="px-3.5 py-1.5 rounded-full water-surface-clear text-[11px] font-semibold text-[#e6dec8] hover:text-white"
                       >
                         Chorus Focus
                       </button>
@@ -946,7 +1222,7 @@ const SingStudio = () => {
                       Loading song paragraphs from archive...
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-h-[300px] overflow-y-auto pr-1">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-h-[290px] overflow-y-auto pr-1">
                       {paragraphs.map((p) => {
                         const checked = selectedIndices.includes(p.index);
                         return (
@@ -956,25 +1232,25 @@ const SingStudio = () => {
                             onClick={() => toggleParagraph(p.index)}
                             className={`text-left p-4 rounded-2xl border transition-all ${
                               checked
-                                ? 'bg-white/[0.14] border-[#f1e8d3]/70 shadow-md'
-                                : 'bg-white/[0.03] border-white/[0.08] opacity-65 hover:opacity-100'
+                                ? 'bg-white/[0.12] border-[#e6dec8]/65 shadow-md'
+                                : 'bg-white/[0.025] border-white/[0.07] opacity-65 hover:opacity-100'
                             }`}
                           >
                             <div className="flex items-center justify-between mb-2">
-                              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#f1e8d3]">
+                              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#e6dec8]">
                                 {p.label}
                               </span>
                               <span
                                 className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] ${
                                   checked
-                                    ? 'bg-[#f1e8d3] text-[#101426] border-[#f1e8d3]'
+                                    ? 'bg-[#e6dec8] text-[#07080f] border-[#e6dec8]'
                                     : 'border-white/30 text-transparent'
                                 }`}
                               >
                                 &#10003;
                               </span>
                             </div>
-                            <p className="text-xs text-slate-200 line-clamp-3 leading-relaxed">
+                            <p className="text-xs text-slate-300 line-clamp-3 leading-relaxed">
                               {p.lines.join(' / ')}
                             </p>
                           </button>
@@ -984,12 +1260,11 @@ const SingStudio = () => {
                   )}
                 </div>
 
-                {/* STEP B: SYNCHRONIZED STARMAKER KARAOKE TELEPROMPTER */}
-                <div className="relative rounded-3xl water-surface p-6 sm:p-10 min-h-[340px] flex flex-col justify-center overflow-hidden">
-                  {/* GSAP Stage Countdown Overlay */}
+                {/* STEP B: SYNCHRONIZED KARAOKE TELEPROMPTER */}
+                <div className="relative rounded-3xl water-surface p-6 sm:p-10 min-h-[320px] flex flex-col justify-center overflow-hidden">
                   {sessionState === 'countdown' && countdown !== null && (
-                    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#101426]/80 backdrop-blur-xl">
-                      <span className="text-xs uppercase tracking-[0.34em] text-[#f1e8d3] mb-3">
+                    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#040408]/85 backdrop-blur-xl">
+                      <span className="text-xs uppercase tracking-[0.34em] text-[#e6dec8] mb-3">
                         Get Ready to Sing
                       </span>
                       <div className="countdown-number text-7xl sm:text-8xl font-black text-white">
@@ -998,11 +1273,11 @@ const SingStudio = () => {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between mb-6 pb-3 border-b border-white/[0.1]">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#f1e8d3]">
+                  <div className="flex items-center justify-between mb-6 pb-3 border-b border-white/[0.08]">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#e6dec8]">
                       2. Synchronized Lyric Stage
                     </span>
-                    <span className="text-xs text-slate-300">
+                    <span className="text-xs text-slate-400">
                       {sessionState === 'singing'
                         ? 'Sing along with the highlighted line'
                         : 'Click Start Singing above when ready'}
@@ -1014,10 +1289,7 @@ const SingStudio = () => {
                       Select at least one paragraph above to queue lyrics on stage.
                     </div>
                   ) : (
-                    <div
-                      ref={teleprompterRef}
-                      className="max-h-[360px] overflow-y-auto space-y-4 pr-2 py-4 text-center"
-                    >
+                    <div className="max-h-[340px] overflow-y-auto space-y-4 pr-2 py-4 text-center">
                       {activeLines.map((lineObj, idx) => {
                         const isActive = sessionState === 'singing' && idx === activeLineIdx;
                         const isPast = sessionState === 'singing' && idx < activeLineIdx;
@@ -1030,7 +1302,7 @@ const SingStudio = () => {
                             }}
                             onClick={() => jumpToLine(idx)}
                             className={`transition-all duration-300 cursor-pointer py-1.5 px-3 rounded-xl ${
-                              isActive ? 'bg-white/[0.08] scale-[1.02]' : ''
+                              isActive ? 'bg-white/[0.07] scale-[1.02]' : ''
                             }`}
                           >
                             {lineObj.isFirstInParagraph && (
@@ -1043,9 +1315,9 @@ const SingStudio = () => {
                               <p
                                 className={`text-lg sm:text-2xl md:text-3xl font-bold tracking-tight transition-all duration-300 ${
                                   isActive
-                                    ? 'text-white drop-shadow-[0_4px_24px_rgba(167,139,250,0.45)]'
+                                    ? 'text-white drop-shadow-[0_4px_20px_rgba(167,139,250,0.4)]'
                                     : isPast
-                                    ? 'text-slate-400/55 text-base sm:text-xl'
+                                    ? 'text-slate-500/60 text-base sm:text-xl'
                                     : 'text-slate-300/75 text-base sm:text-xl'
                                 }`}
                               >
@@ -1055,7 +1327,7 @@ const SingStudio = () => {
                               {isActive && (
                                 <div className="mt-2 h-[3px] w-full rounded-full bg-white/15 overflow-hidden">
                                   <div
-                                    className="h-full bg-gradient-to-r from-[#f1e8d3] via-[#a78bfa] to-[#7dd3fc] transition-[width] duration-75"
+                                    className="h-full bg-gradient-to-r from-[#e6dec8] via-[#a78bfa] to-[#7dd3fc] transition-[width] duration-75"
                                     style={{ width: `${lineProgress}%` }}
                                   />
                                 </div>
@@ -1067,6 +1339,57 @@ const SingStudio = () => {
                     </div>
                   )}
                 </div>
+
+                {/* SAVED VOCAL COVERS ARCHIVE */}
+                {savedCovers.length > 0 && (
+                  <div className="rounded-3xl water-surface p-5 sm:p-7 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-lg font-bold text-white tracking-tight">
+                        Saved Vocal Covers
+                      </h3>
+                      <span className="text-[11px] font-mono text-[#e6dec8]">
+                        {savedCovers.length} Covers
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {savedCovers.map((cover) => (
+                        <div
+                          key={cover._id}
+                          className="p-4 rounded-2xl bg-[#06070c]/85 border border-white/[0.1] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={cover.albumCover || '/hero.jpg'}
+                              alt={cover.songTitle}
+                              onError={(e) => { e.currentTarget.src = '/hero.jpg'; }}
+                              className="w-11 h-11 rounded-xl object-cover flex-shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-white truncate">
+                                {cover.songTitle} &mdash; {cover.singerName}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                Sync {cover.syncScore}% &bull; Vocal {cover.vocalScore}% &bull; Offset {cover.syncOffsetMs}ms
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <audio controls src={cover.audioDataUrl} className="h-9 w-full sm:w-56" />
+                            <a
+                              href={cover.audioDataUrl}
+                              download={`${cover.songTitle.replace(/\s+/g, '_')}_${cover.singerName}.wav`}
+                              className="text-xs font-semibold text-[#e6dec8] hover:text-white whitespace-nowrap"
+                            >
+                              Save
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </section>
