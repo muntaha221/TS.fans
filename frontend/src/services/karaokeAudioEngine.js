@@ -96,7 +96,6 @@ class KaraokeAudioEngine {
           modestbranding: 1,
           rel: 0,
           playsinline: 1,
-          origin: window.location.origin,
         },
         events: {
           onReady: (event) => {
@@ -129,10 +128,20 @@ class KaraokeAudioEngine {
     }
   }
 
+  resume() {
+    if (!this.player || !this.playerReady) return;
+    try {
+      this.player.setVolume(this.volume);
+      this.player.playVideo();
+    } catch {
+      // ignore
+    }
+  }
+
   stop() {
     if (!this.player || !this.playerReady) return;
     try {
-      this.player.pauseVideo();
+      this.player.stopVideo();
     } catch {
       // ignore
     }

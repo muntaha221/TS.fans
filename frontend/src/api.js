@@ -29,12 +29,13 @@ function pickBestInstrumental(items = [], cleanTitle = '') {
       if (!videoId || dur < 95 || dur > 720) return null;
 
       let score = 0;
-      if (t.includes('instrumental')) score += 5;
-      if (t.includes('karaoke')) score += 4;
-      if (t.includes('without vocals') || t.includes('no vocals') || t.includes('backing track')) score += 3;
+      if (t.includes('official instrumental')) score += 7;
+      else if (t.includes('instrumental')) score += 5;
+      if (t.includes('without backing vocals') || t.includes('without vocals') || t.includes('no vocals') || t.includes('no guide')) score += 5;
+      if (t.includes('karaoke')) score += 3;
       if (t.includes('taylor swift')) score += 3;
       if (t.includes(titleLower)) score += 4;
-      if (t.includes('live') || t.includes('cover') || t.includes('8d') || t.includes('slowed')) score -= 4;
+      if (t.includes('guide melody') || t.includes('with melody') || t.includes('piano') || t.includes('acoustic cover') || t.includes('live') || t.includes('8d') || t.includes('slowed')) score -= 6;
 
       return { videoId, title: item.title, durationSec: dur, score };
     })

@@ -15,10 +15,6 @@ function formatClock(seconds) {
   return `${m}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
-/**
- * Builds timestamped paragraphs across the full song duration.
- * Uses real LRC timestamps when available; falls back to even spacing across track duration.
- */
 function buildTimedParagraphs(plainLyrics, syncedLines, totalDurationSec, songTitle) {
   const dur = Math.max(120, Number(totalDurationSec) || 210);
 
@@ -31,7 +27,6 @@ function buildTimedParagraphs(plainLyrics, syncedLines, totalDurationSec, songTi
       const prev = syncedLines[i - 1];
       const gap = prev ? line.timeSec - prev.timeSec : 0;
 
-      // Split paragraph cleanly at instrumental breaks (>4.2s) or every 4-5 lines
       if (current.length > 0 && (gap > 4.2 || current.length >= 4)) {
         const startSec = current[0].timeSec;
         const endSec = line.timeSec;
@@ -68,7 +63,6 @@ function buildTimedParagraphs(plainLyrics, syncedLines, totalDurationSec, songTi
     return paragraphs;
   }
 
-  // Fallback for plain text lyrics without LRC timestamps: distribute across full track duration
   const cleanText = (plainLyrics || '').trim();
   const blocks = cleanText
     ? cleanText.split(/\n\s*\n/).filter((b) => b.trim().length > 0)
@@ -142,17 +136,15 @@ const SingStudio = () => {
     () => allSongs.find((s) => s.title.toLowerCase().includes('bad blood')) || allSongs[0] || null
   );
 
-  // Resolved full-length instrumental track metadata
   const [trackMeta, setTrackMeta] = useState(null);
   const [loadingTrack, setLoadingTrack] = useState(false);
   const [trackError, setTrackError] = useState('');
 
-  // Timed paragraphs
   const [paragraphs, setParagraphs] = useState([]);
   const [selectedIndices, setSelectedIndices] = useState([]);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
 
-  // Singing session state: 'idle' | 'countdown' | 'singing' | 'finished'
+  // 'idle' | 'countdown' | 'singing' | 'paused' | 'finished'
   const [sessionState, setSessionState] = useState('idle');
   const [countdown, setCountdown] = useState(null);
   const [backingVolume, setBackingVolume] = useState(0.8);
@@ -160,15 +152,13 @@ const SingStudio = () => {
   const [activeLineIdx, setActiveLineIdx] = useState(0);
   const [lineProgress, setLineProgress] = useState(0);
 
-  // Ephemeral mic recording (RAM only — never written to localStorage/disk unless downloaded)
+  // Ephemeral mic recording (RAM only — never stored on device unless user clicks Download)
   const [micReady, setMicReady] = useState(false);
   const [micError, setMicError] = useState('');
-  const [monitorMic, setMonitorMic] = useState(false);
   const [voiceRecordingUrl, setVoiceRecordingUrl] = useState(null);
-  const [syncScore, setSyncScore] = useState(0);
-  const [vocalScore, setVocalScore] = useState(0);
-  const [syncOffsetMs, setSyncOffsetMs] = useState(-60);
-  const [isPlayingBackMix, setIsPlayingBackMix] = useState(false);
+  const [recordedDurationSec, setRecordedDurationSec] = useState(0);
+  const [playbackTimeSec, setPlaybackTimeSec] = useState(0);
+  const [isPlayingRecording, setIsPlayingRecording] = useState(false);
 
   const pageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -180,10 +170,8 @@ const SingStudio = () => {
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
   const visualizerRafRef = useRef(null);
-  const vocalEnergyAccRef = useRef({ samples: 0, activeSamples: 0 });
-  const lineSyncRef = useRef({});
-  const activeLineIdxRef = useRef(0);
   const sessionStartSecRef = useRef(0);
+  const activeLineIdxRef = useRef(0);
 
   const filteredSongs = useMemo(() => {
     return allSongs.filter((song) => {
@@ -196,7 +184,6 @@ const SingStudio = () => {
     });
   }, [allSongs, selectedEra, searchQuery]);
 
-  // Build selected queue of timed lines + start/end timestamps in the 3-minute instrumental
   const { activeLines, sessionStartSec, sessionEndSec } = useMemo(() => {
     const sorted = [...selectedIndices].sort((a, b) => a - b);
     const flat = [];
@@ -221,7 +208,7 @@ const SingStudio = () => {
 
     return {
       activeLines: flat,
-      sessionStartSec: minStart !== null ? Math.max(0, minStart - 1.2) : 0,
+      sessionStartSec: minStart !== null ? Math.max(0, minStart - 1.0) : 0,
       sessionEndSec: maxEnd,
     };
   }, [paragraphs, selectedIndices]);
@@ -230,19 +217,23 @@ const SingStudio = () => {
     activeLineIdxRef.current = activeLineIdx;
   }, [activeLineIdx]);
 
-  const stopPlaybackPreview = useCallback(() => {
-    karaokeAudioEngine.pause();
+  // Stop recording playback cleanly (stops both voice + background music)
+  const stopRecordingPlayback = useCallback(() => {
+    karaokeAudioEngine.stop();
     if (playbackAudioRef.current) {
       playbackAudioRef.current.pause();
       playbackAudioRef.current.currentTime = 0;
     }
-    setIsPlayingBackMix(false);
+    setPlaybackTimeSec(0);
+    setIsPlayingRecording(false);
   }, []);
 
-  const stopSingingSession = useCallback(
-    (goToFinished = true) => {
+  // Total Stop during singing: stops music completely + finalizes recording
+  const handleTotalStop = useCallback(
+    (showReview = true) => {
       karaokeAudioEngine.stop();
-      setIsPlayingBackMix(false);
+      setIsPlayingRecording(false);
+      setCountdown(null);
 
       const rec = recorderRef.current;
       if (rec && rec.state !== 'inactive') {
@@ -253,39 +244,51 @@ const SingStudio = () => {
         }
       }
 
-      if (goToFinished && sessionState === 'singing') {
-        const { samples, activeSamples } = vocalEnergyAccRef.current;
-        const ratio = samples > 0 ? activeSamples / samples : 0;
-        const lineEntries = Object.values(lineSyncRef.current);
-        const syncedLines = lineEntries.filter((e) => e.total > 0 && e.hits / e.total >= 0.18).length;
-        const syncRatio = lineEntries.length > 0 ? syncedLines / lineEntries.length : 0;
-
-        if (micReady && samples > 0) {
-          setSyncScore(Math.min(99, Math.max(50, Math.round(54 + syncRatio * 45))));
-          setVocalScore(Math.min(99, Math.max(52, Math.round(56 + ratio * 43))));
-        } else {
-          setSyncScore(0);
-          setVocalScore(0);
-        }
+      if (showReview && (sessionState === 'singing' || sessionState === 'paused')) {
         setSessionState('finished');
-      } else if (!goToFinished) {
+      } else {
         setSessionState('idle');
-        setCountdown(null);
       }
     },
-    [sessionState, micReady]
+    [sessionState]
   );
 
-  // Stop immediately on Escape or unmount
+  // Pause or Resume cleanly mid-singing
+  const handlePauseResume = useCallback(() => {
+    if (sessionState === 'singing') {
+      karaokeAudioEngine.pause();
+      const rec = recorderRef.current;
+      if (rec && rec.state === 'recording') {
+        try {
+          rec.pause();
+        } catch {
+          // ignore
+        }
+      }
+      setSessionState('paused');
+    } else if (sessionState === 'paused') {
+      karaokeAudioEngine.resume();
+      const rec = recorderRef.current;
+      if (rec && rec.state === 'paused') {
+        try {
+          rec.resume();
+        } catch {
+          // ignore
+        }
+      }
+      setSessionState('singing');
+    }
+  }, [sessionState]);
+
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && (sessionState === 'singing' || sessionState === 'countdown')) {
-        stopSingingSession(sessionState === 'singing');
+      if (e.key === 'Escape' && (sessionState === 'singing' || sessionState === 'paused' || sessionState === 'countdown')) {
+        handleTotalStop(sessionState === 'singing' || sessionState === 'paused');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sessionState, stopSingingSession]);
+  }, [sessionState, handleTotalStop]);
 
   useEffect(() => {
     return () => {
@@ -297,15 +300,17 @@ const SingStudio = () => {
     };
   }, []);
 
-  // Resolve full-length instrumental + synced lyrics whenever selectedSong changes
+  // Load full-length instrumental + synced lyrics whenever song changes
   useEffect(() => {
     if (!selectedSong) return;
     let cancelled = false;
 
-    stopPlaybackPreview();
-    stopSingingSession(false);
+    stopRecordingPlayback();
+    handleTotalStop(false);
     setActiveLineIdx(0);
     setLineProgress(0);
+    setCurrentTrackTime(0);
+    setRecordedDurationSec(0);
     setTrackError('');
     setVoiceRecordingUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -332,8 +337,8 @@ const SingStudio = () => {
         setTrackMeta(null);
         setTrackError(
           trackRes.status === 'rejected'
-            ? trackRes.reason?.message || 'Instrumental lookup unavailable'
-            : 'Instrumental lookup unavailable'
+            ? trackRes.reason?.message || 'Instrumental unavailable'
+            : 'Instrumental unavailable'
         );
       }
       setLoadingTrack(false);
@@ -351,7 +356,6 @@ const SingStudio = () => {
         selectedSong.title
       );
       setParagraphs(built);
-      // Select ALL paragraphs by default (user can click to pick single or specific paragraphs!)
       setSelectedIndices(built.map((p) => p.index));
       setLoadingLyrics(false);
     };
@@ -366,8 +370,8 @@ const SingStudio = () => {
   useGSAP(() => {
     gsap.fromTo(
       '.sing-hero-stagger',
-      { y: 18, opacity: 0.45 },
-      { y: 0, opacity: 1, duration: 0.7, stagger: 0.08, ease: 'power3.out' }
+      { y: 16, opacity: 0.5 },
+      { y: 0, opacity: 1, duration: 0.65, stagger: 0.08, ease: 'power3.out' }
     );
   }, { scope: pageRef });
 
@@ -375,11 +379,7 @@ const SingStudio = () => {
     karaokeAudioEngine.setVolume(backingVolume);
   }, [backingVolume]);
 
-  useEffect(() => {
-    karaokeAudioEngine.setMonitor(monitorMic);
-  }, [monitorMic]);
-
-  // 60fps Live Vocal Spectrum Analyzer
+  // 60fps Microphone Visualizer
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -390,7 +390,7 @@ const SingStudio = () => {
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      const bars = 44;
+      const bars = 40;
       const gap = 4;
       const barWidth = (w - gap * (bars - 1)) / bars;
 
@@ -400,19 +400,16 @@ const SingStudio = () => {
         analyserRef.current.getByteFrequencyData(freqData);
       }
 
-      let energySum = 0;
-
       for (let i = 0; i < bars; i++) {
         let level = 0.08;
         if (freqData) {
           const bin = Math.min(Math.floor((i / bars) * (freqData.length * 0.45)), freqData.length - 1);
           level = Math.max(0.08, freqData[bin] / 255);
-          energySum += freqData[bin];
         } else if (sessionState === 'singing') {
-          level = 0.14 + Math.abs(Math.sin(performance.now() * 0.004 + i * 0.35)) * 0.24;
+          level = 0.14 + Math.abs(Math.sin(performance.now() * 0.004 + i * 0.35)) * 0.22;
         }
 
-        const barH = Math.max(6, level * (h - 10));
+        const barH = Math.max(5, level * (h - 8));
         const x = i * (barWidth + gap);
         const y = (h - barH) * 0.5;
 
@@ -425,20 +422,6 @@ const SingStudio = () => {
         ctx.beginPath();
         ctx.roundRect(x, y, barWidth, barH, 999);
         ctx.fill();
-      }
-
-      if (sessionState === 'singing' && freqData) {
-        const avg = energySum / bars;
-        vocalEnergyAccRef.current.samples += 1;
-        const lineKey = activeLineIdxRef.current;
-        if (!lineSyncRef.current[lineKey]) {
-          lineSyncRef.current[lineKey] = { total: 0, hits: 0 };
-        }
-        lineSyncRef.current[lineKey].total += 1;
-        if (avg > 14) {
-          vocalEnergyAccRef.current.activeSamples += 1;
-          lineSyncRef.current[lineKey].hits += 1;
-        }
       }
 
       visualizerRafRef.current = requestAnimationFrame(draw);
@@ -461,17 +444,12 @@ const SingStudio = () => {
         },
       });
       micStreamRef.current = stream;
-
-      const analyser = karaokeAudioEngine.attachMicrophone(stream, monitorMic);
-      analyserRef.current = analyser;
-
+      analyserRef.current = karaokeAudioEngine.attachMicrophone(stream, false);
       setMicReady(true);
       setMicError('');
-      toast.success('Microphone ready — your voice is live');
       return true;
     } catch (err) {
-      setMicError(err?.message || 'Microphone access denied — singing in lyrics practice mode.');
-      toast('Microphone permission unavailable — playing background music & lyrics');
+      setMicError(err?.message || 'Microphone access denied — playing background music & lyrics.');
       return false;
     }
   };
@@ -480,17 +458,14 @@ const SingStudio = () => {
     if (globalPlaying) {
       toggleGlobalPlay();
     }
-    stopPlaybackPreview();
+    stopRecordingPlayback();
 
-    vocalEnergyAccRef.current = { samples: 0, activeSamples: 0 };
-    lineSyncRef.current = {};
     activeLineIdxRef.current = 0;
     sessionStartSecRef.current = sessionStartSec;
 
     setActiveLineIdx(0);
     setLineProgress(0);
-    setSyncScore(0);
-    setVocalScore(0);
+    setRecordedDurationSec(0);
     setVoiceRecordingUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -527,7 +502,7 @@ const SingStudio = () => {
       return;
     }
     if (!trackMeta?.youtubeVideoId) {
-      toast.error('Instrumental track is still loading.');
+      toast.error('Background music is still loading.');
       return;
     }
 
@@ -546,8 +521,8 @@ const SingStudio = () => {
     if (el) {
       gsap.fromTo(
         el,
-        { scale: 1.65, opacity: 0 },
-        { scale: 1, opacity: 1, duration: 0.55, ease: 'expo.out' }
+        { scale: 1.6, opacity: 0 },
+        { scale: 1, opacity: 1, duration: 0.5, ease: 'expo.out' }
       );
     }
 
@@ -558,13 +533,13 @@ const SingStudio = () => {
         setCountdown(null);
         beginLiveSinging();
       }
-    }, 800);
+    }, 750);
 
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionState, countdown]);
 
-  // Real-time player clock poll syncing active lyric line to exact YouTube instrumental time
+  // Sync active lyric line smoothly with instrumental clock while singing
   useEffect(() => {
     if (sessionState !== 'singing' || activeLines.length === 0) return;
 
@@ -572,7 +547,6 @@ const SingStudio = () => {
       const nowSec = karaokeAudioEngine.getCurrentTime();
       setCurrentTrackTime(nowSec);
 
-      // Find exact line matching instrumental clock
       let matchIdx = activeLineIdxRef.current;
       for (let i = 0; i < activeLines.length; i++) {
         if (nowSec >= activeLines[i].timeSec - 0.15) {
@@ -593,14 +567,13 @@ const SingStudio = () => {
         setLineProgress(pct);
       }
 
-      // Auto-finish if user finishes all selected paragraphs cleanly
       if (sessionEndSec > 0 && nowSec >= sessionEndSec + 1.5 && nowSec > sessionStartSec + 3) {
-        stopSingingSession(true);
+        handleTotalStop(true);
       }
     }, 100);
 
     return () => clearInterval(interval);
-  }, [sessionState, activeLines, sessionStartSec, sessionEndSec, stopSingingSession]);
+  }, [sessionState, activeLines, sessionStartSec, sessionEndSec, handleTotalStop]);
 
   useEffect(() => {
     if (sessionState !== 'singing') return;
@@ -610,112 +583,92 @@ const SingStudio = () => {
     }
   }, [activeLineIdx, sessionState]);
 
-  // Synced Playback: Play User Voice + Exact Full-Length Instrumental Together
-  const toggleSyncedPlayback = () => {
-    if (!voiceRecordingUrl) return;
+  // Unified Recording Player: plays BOTH recorded voice AND exact background music together
+  const toggleRecordingPlayback = () => {
+    if (!voiceRecordingUrl || !playbackAudioRef.current) return;
 
-    if (isPlayingBackMix) {
-      stopPlaybackPreview();
-      return;
-    }
-
-    const offsetSec = syncOffsetMs / 1000;
-    const targetStart = Math.max(0, sessionStartSecRef.current - offsetSec);
-
-    karaokeAudioEngine.playFrom(targetStart);
-    if (playbackAudioRef.current) {
-      playbackAudioRef.current.currentTime = 0;
+    if (isPlayingRecording) {
+      karaokeAudioEngine.pause();
+      playbackAudioRef.current.pause();
+      setIsPlayingRecording(false);
+    } else {
+      const resumeAt = playbackAudioRef.current.currentTime || 0;
+      karaokeAudioEngine.setVolume(backingVolume);
+      karaokeAudioEngine.playFrom(sessionStartSecRef.current + resumeAt);
       playbackAudioRef.current.play().catch(() => {});
+      setIsPlayingRecording(true);
     }
-    setIsPlayingBackMix(true);
   };
 
   const toggleParagraph = (index) => {
-    if (sessionState === 'singing') return;
+    if (sessionState === 'singing' || sessionState === 'paused') return;
     setSelectedIndices((prev) =>
       prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
     );
   };
 
   const selectAllParagraphs = () => {
-    if (sessionState === 'singing') return;
+    if (sessionState === 'singing' || sessionState === 'paused') return;
     setSelectedIndices(paragraphs.map((p) => p.index));
   };
 
   const selectSingleParagraph = (idx) => {
-    if (sessionState === 'singing') return;
+    if (sessionState === 'singing' || sessionState === 'paused') return;
     setSelectedIndices([idx]);
   };
 
   return (
-    <div
-      ref={pageRef}
-      onClick={() => {
-        // Click anywhere outside interactive controls while singing to stop immediately
-        if (sessionState === 'singing') {
-          stopSingingSession(true);
-        }
-      }}
-      className="relative min-h-screen text-slate-100 pb-28 overflow-x-hidden"
-    >
+    <div ref={pageRef} className="relative min-h-screen text-slate-100 pb-28 overflow-x-hidden">
       <WebGLShaderStage variant="pearl" />
       <div
         aria-hidden="true"
         className="fixed inset-0 z-[1] pointer-events-none bg-gradient-to-b from-[#040406]/35 via-transparent to-[#040406]/75"
       />
 
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative z-10 container mx-auto px-4 sm:px-6 lg:px-10 pt-8 sm:pt-12"
-      >
-        {/* Header */}
+      {/* Hidden ephemeral audio element synced locked with instrumental when listening back */}
+      {voiceRecordingUrl && (
+        <audio
+          ref={playbackAudioRef}
+          src={voiceRecordingUrl}
+          onLoadedMetadata={(e) => setRecordedDurationSec(e.currentTarget.duration || 0)}
+          onTimeUpdate={(e) => setPlaybackTimeSec(e.currentTarget.currentTime || 0)}
+          onEnded={() => stopRecordingPlayback()}
+        />
+      )}
+
+      <div className="relative z-10 container mx-auto px-4 sm:px-6 lg:px-10 pt-8 sm:pt-12">
+        {/* Clean Header */}
         <header className="sing-hero-stagger mb-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div>
             <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full water-surface-clear mb-4">
               <span className="w-2 h-2 rounded-full bg-[#e6dec8] animate-pulse" />
               <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#e6dec8]">
-                Full-Length Karaoke Booth
+                Sing Studio
               </span>
             </div>
             <h1 className="text-4xl sm:text-6xl font-black tracking-tight text-white">
               Sing Her <span className="text-champagne">Songs</span>
             </h1>
-            <p className="text-slate-300/90 text-sm sm:text-base mt-2.5 max-w-2xl font-light leading-relaxed">
-              Pick any song, select the exact paragraph(s) you want to perform, and sing with full-length original zero-vocal background music. Click Stop or click outside anytime. Zero files saved to your device unless you choose Download.
+            <p className="text-slate-300/90 text-sm sm:text-base mt-2 max-w-2xl font-light leading-relaxed">
+              Pick a song, choose the paragraph(s) you want to sing, and perform over the full-length background music. Pause anytime or Stop completely. Nothing touches your device storage unless you download.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={enableMicrophone}
-              className={`px-5 py-2.5 rounded-full text-xs font-bold uppercase tracking-[0.16em] transition-all flex items-center gap-2 ${
-                micReady
-                  ? 'bg-emerald-400/15 border border-emerald-300/45 text-emerald-200'
-                  : 'water-surface-clear text-white hover:border-white/40'
-              }`}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.9" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" />
-              </svg>
-              <span>{micReady ? 'Microphone Live' : 'Enable Microphone'}</span>
-            </button>
-
-            {micReady && (
-              <button
-                type="button"
-                onClick={() => setMonitorMic((v) => !v)}
-                className={`px-4 py-2.5 rounded-full text-xs font-semibold uppercase tracking-[0.14em] border transition-all ${
-                  monitorMic
-                    ? 'bg-white text-[#07080f] border-white'
-                    : 'water-surface-clear text-slate-200 hover:text-white'
-                }`}
-              >
-                {monitorMic ? 'Headphone Monitor: On' : 'Monitor: Off'}
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={enableMicrophone}
+            className={`px-5 py-2.5 rounded-full text-xs font-bold uppercase tracking-[0.16em] transition-all flex items-center gap-2 w-fit ${
+              micReady
+                ? 'bg-emerald-400/15 border border-emerald-300/45 text-emerald-200'
+                : 'water-surface-clear text-white hover:border-white/40'
+            }`}
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.9" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" />
+            </svg>
+            <span>{micReady ? 'Microphone Ready' : 'Enable Microphone'}</span>
+          </button>
         </header>
 
         {micError && (
@@ -724,9 +677,8 @@ const SingStudio = () => {
           </div>
         )}
 
-        {/* Main Studio Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-          {/* LEFT: FULL SONG CATALOG */}
+          {/* LEFT: SONG LIST */}
           <aside className="sing-hero-stagger lg:col-span-4 rounded-3xl water-surface p-5 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-bold text-white tracking-tight">Song List</h2>
@@ -736,7 +688,7 @@ const SingStudio = () => {
             <div className="relative mb-3.5">
               <input
                 type="text"
-                placeholder="Search any song (e.g., Bad Blood)..."
+                placeholder="Search song..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-xl bg-white/[0.06] border border-white/[0.14] text-sm text-white placeholder-slate-400 focus:outline-none focus:border-[#e6dec8]/60"
@@ -760,7 +712,7 @@ const SingStudio = () => {
               ))}
             </div>
 
-            <div className="max-h-[460px] lg:max-h-[650px] overflow-y-auto space-y-2 pr-1">
+            <div className="max-h-[460px] lg:max-h-[640px] overflow-y-auto space-y-2 pr-1">
               {filteredSongs.map((song) => {
                 const isSelected = selectedSong?._id === song._id;
                 return (
@@ -794,18 +746,18 @@ const SingStudio = () => {
             </div>
           </aside>
 
-          {/* RIGHT: INSTRUMENTAL STAGE + PARAGRAPH PICKER + KARAOKE PROMPT */}
+          {/* RIGHT: CLEAN VOCAL STAGE */}
           <section className="sing-hero-stagger lg:col-span-8 space-y-6">
             {selectedSong && (
               <>
                 <div className="rounded-3xl water-surface water-caustic p-5 sm:p-7 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pb-5 border-b border-white/[0.1]">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.1]">
                     <div className="flex items-center gap-4">
                       <img
                         src={selectedSong.albumCover || '/hero.jpg'}
                         alt={selectedSong.title}
                         onError={(e) => { e.currentTarget.src = '/hero.jpg'; }}
-                        className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-white/20 shadow-xl flex-shrink-0"
+                        className="w-16 h-16 rounded-2xl object-cover border border-white/20 flex-shrink-0"
                       />
                       <div>
                         <div className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#e6dec8]">
@@ -815,30 +767,35 @@ const SingStudio = () => {
                           {selectedSong.title}
                         </h2>
                         <div className="text-xs text-slate-300 mt-1">
-                          {loadingTrack ? (
-                            'Loading full-length zero-vocal instrumental...'
-                          ) : trackMeta ? (
-                            <>
-                              Full Instrumental ({formatClock(trackMeta.durationSec)}) &bull; Queued{' '}
-                              {formatClock(sessionStartSec)} &ndash; {formatClock(sessionEndSec)}
-                            </>
-                          ) : (
-                            trackError || 'Select track'
-                          )}
+                          {loadingTrack
+                            ? 'Loading full-length instrumental...'
+                            : trackMeta
+                            ? `Instrumental (${formatClock(trackMeta.durationSec)}) • Singing ${formatClock(sessionStartSec)} – ${formatClock(sessionEndSec)}`
+                            : trackError || 'Select song'}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      {sessionState === 'singing' ? (
-                        <button
-                          type="button"
-                          onClick={() => stopSingingSession(true)}
-                          className="px-7 py-3.5 rounded-full bg-rose-400 text-[#07080f] font-bold text-xs uppercase tracking-[0.18em] hover:bg-rose-300 transition-all shadow-lg flex items-center gap-2"
-                        >
-                          <span className="w-2.5 h-2.5 rounded-sm bg-[#07080f]" />
-                          <span>Stop Singing</span>
-                        </button>
+                    {/* Simple Start / Pause / Resume / Total Stop Controls */}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {sessionState === 'singing' || sessionState === 'paused' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handlePauseResume}
+                            className="px-6 py-3 rounded-full water-surface-clear text-white font-bold text-xs uppercase tracking-[0.16em] hover:border-white/40 transition-all"
+                          >
+                            {sessionState === 'paused' ? 'Resume' : 'Pause'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleTotalStop(true)}
+                            className="px-6 py-3 rounded-full bg-rose-400 text-[#07080f] font-bold text-xs uppercase tracking-[0.16em] hover:bg-rose-300 transition-all shadow-lg"
+                          >
+                            Stop
+                          </button>
+                        </>
                       ) : (
                         <button
                           type="button"
@@ -855,171 +812,139 @@ const SingStudio = () => {
                     </div>
                   </div>
 
-                  {/* Embedded Full-Length Instrumental Player (Zero Lead Vocals) */}
+                  {/* Invisible Full-Length Audio Engine + Clean Volume & Mic Meter */}
+                  <div
+                    aria-hidden="true"
+                    className="fixed bottom-0 right-0 w-[2px] h-[2px] opacity-0 pointer-events-none overflow-hidden"
+                  >
+                    <div id="yt-instrumental-slot" className="w-full h-full" />
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-                    <div className="md:col-span-5 aspect-video rounded-2xl overflow-hidden bg-[#040408] border border-white/[0.12] relative">
-                      <div id="yt-instrumental-slot" className="w-full h-full" />
+                    <div className="md:col-span-5 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-emerald-300 font-semibold uppercase tracking-[0.18em] text-[10px]">
+                          Background Music Ready
+                        </span>
+                        <span className="font-mono text-[#e6dec8]">{formatClock(currentTrackTime)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        aria-label="Music Volume"
+                        value={backingVolume}
+                        onChange={(e) => setBackingVolume(parseFloat(e.target.value))}
+                        className="w-full accent-[#e6dec8] cursor-pointer"
+                      />
                     </div>
 
-                    <div className="md:col-span-7 space-y-4">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-300">
-                            Original Song Background Music (No Lead Vocals)
-                          </div>
-                          <div className="text-xs text-slate-300 mt-0.5 truncate max-w-md">
-                            {trackMeta?.youtubeTitle || `${selectedSong.title} — Official Instrumental`}
-                          </div>
-                        </div>
-                        <span className="text-xs font-mono text-[#e6dec8]">
-                          {formatClock(currentTrackTime)}
-                        </span>
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300 mb-1.5">
-                          <span>Background Music Volume</span>
-                          <span className="font-mono text-[#e6dec8]">{Math.round(backingVolume * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0"
-                          max="1"
-                          step="0.05"
-                          value={backingVolume}
-                          onChange={(e) => setBackingVolume(parseFloat(e.target.value))}
-                          className="w-full accent-[#e6dec8] cursor-pointer"
-                        />
-                      </div>
-
-                      {/* 60fps Live Mic Visualizer */}
-                      <div className="rounded-xl bg-[#05060a]/85 border border-white/[0.1] p-2.5">
-                        <canvas ref={canvasRef} width={520} height={46} className="w-full h-11 block" />
-                      </div>
+                    <div className="md:col-span-7 rounded-xl bg-[#05060a]/85 border border-white/[0.1] p-2.5">
+                      <canvas ref={canvasRef} width={520} height={38} className="w-full h-9 block" />
                     </div>
                   </div>
                 </div>
 
-                {/* POST-SING EPHEMERAL PLAYBACK & OPTIONAL DOWNLOAD ONLY */}
+                {/* SINGLE SIMPLE RECORDING PLAYBACK CARD (VOICE + BACKGROUND MUSIC TOGETHER) */}
                 {sessionState === 'finished' && (
-                  <div className="rounded-3xl water-surface p-6 border border-[#e6dec8]/35 space-y-5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="rounded-3xl water-surface p-6 border border-[#e6dec8]/35 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#e6dec8]">
-                          Session Review (Temporary RAM Only)
+                          Your Recording (Your Voice + Background Music)
                         </span>
-                        <h3 className="text-2xl font-black text-white mt-0.5">
-                          {micReady ? (
-                            <>
-                              Rank:{' '}
-                              <span className="text-champagne">
-                                {syncScore >= 92 ? 'SSS' : syncScore >= 82 ? 'S+' : syncScore >= 70 ? 'S' : 'A'}
-                              </span>
-                            </>
-                          ) : (
-                            'Singing Session Stopped'
-                          )}
+                        <h3 className="text-xl font-bold text-white mt-0.5">
+                          {selectedSong.title}
                         </h3>
                       </div>
 
-                      {micReady && (
-                        <div className="flex items-center gap-3">
-                          <div className="px-4 py-2 rounded-2xl bg-white/[0.05] border border-white/[0.12] text-center">
-                            <div className="text-lg font-black font-mono text-[#7dd3fc]">{syncScore}%</div>
-                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">
-                              Lyric Sync
-                            </div>
-                          </div>
-                          <div className="px-4 py-2 rounded-2xl bg-white/[0.05] border border-white/[0.12] text-center">
-                            <div className="text-lg font-black font-mono text-[#e6dec8]">{vocalScore}%</div>
-                            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">
-                              Vocal Energy
-                            </div>
-                          </div>
-                        </div>
+                      {voiceRecordingUrl && (
+                        <a
+                          href={voiceRecordingUrl}
+                          download={`${selectedSong.title.replace(/\s+/g, '_')}_my_vocals.webm`}
+                          className="px-4 py-2 rounded-full water-surface-clear text-xs font-semibold uppercase tracking-[0.14em] text-[#e6dec8] hover:text-white"
+                        >
+                          Download Voice
+                        </a>
                       )}
                     </div>
 
                     {voiceRecordingUrl ? (
-                      <div className="p-4 rounded-2xl bg-[#05060b]/90 border border-white/[0.12] space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="p-4 rounded-2xl bg-[#05060b]/90 border border-white/[0.12] flex flex-col sm:flex-row items-center gap-4">
+                        <button
+                          type="button"
+                          onClick={toggleRecordingPlayback}
+                          className="px-6 py-2.5 rounded-full bg-[#f5f2eb] text-[#07080f] font-bold text-xs uppercase tracking-[0.16em] hover:bg-white transition-all flex-shrink-0 w-full sm:w-auto"
+                        >
+                          {isPlayingRecording ? 'Pause Recording' : 'Play (Voice + Music)'}
+                        </button>
+
+                        <div className="w-full flex items-center gap-3">
+                          <span className="text-xs font-mono text-slate-300 w-10">
+                            {formatClock(playbackTimeSec)}
+                          </span>
+                          <div className="flex-grow h-1.5 rounded-full bg-white/15 overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-[#e6dec8] to-[#7dd3fc] transition-all duration-100"
+                              style={{
+                                width: `${
+                                  recordedDurationSec > 0
+                                    ? Math.min(100, (playbackTimeSec / recordedDurationSec) * 100)
+                                    : 0
+                                }%`,
+                              }}
+                            />
+                          </div>
+                          <span className="text-xs font-mono text-slate-400 w-10 text-right">
+                            {formatClock(recordedDurationSec)}
+                          </span>
+                        </div>
+
+                        {isPlayingRecording && (
                           <button
                             type="button"
-                            onClick={toggleSyncedPlayback}
-                            className="px-5 py-2.5 rounded-full bg-[#f5f2eb] text-[#07080f] font-bold text-xs uppercase tracking-[0.16em] hover:bg-white transition-all"
+                            onClick={stopRecordingPlayback}
+                            className="px-4 py-2 rounded-full water-surface-clear text-xs font-semibold text-rose-300 hover:text-white flex-shrink-0"
                           >
-                            {isPlayingBackMix ? 'Stop Playback' : 'Play My Voice + Synced Music'}
+                            Stop
                           </button>
-
-                          <a
-                            href={voiceRecordingUrl}
-                            download={`${selectedSong.title.replace(/\s+/g, '_')}_my_vocals.webm`}
-                            className="px-4 py-2 rounded-full water-surface-clear text-xs font-semibold uppercase tracking-[0.14em] text-[#e6dec8] hover:text-white"
-                          >
-                            Download My Voice
-                          </a>
-                        </div>
-
-                        <audio
-                          ref={playbackAudioRef}
-                          controls
-                          src={voiceRecordingUrl}
-                          onEnded={() => stopPlaybackPreview()}
-                          className="w-full h-10"
-                        />
-
-                        <div>
-                          <div className="flex justify-between text-[10px] uppercase tracking-[0.18em] text-slate-300 mb-1.5">
-                            <span>Playback Sync Fine-Tune</span>
-                            <span className="font-mono text-[#7dd3fc]">{syncOffsetMs} ms</span>
-                          </div>
-                          <input
-                            type="range"
-                            min="-300"
-                            max="300"
-                            step="15"
-                            value={syncOffsetMs}
-                            onChange={(e) => setSyncOffsetMs(parseInt(e.target.value, 10))}
-                            className="w-full accent-[#7dd3fc]"
-                          />
-                        </div>
+                        )}
                       </div>
                     ) : (
                       <p className="text-xs text-slate-300">
-                        Enable your microphone before singing to listen back or download your vocal recording. Nothing is stored on your device unless you click Download.
+                        Enable your microphone before singing to listen back or download your vocal recording.
                       </p>
                     )}
                   </div>
                 )}
 
-                {/* STEP 1: SELECT PARAGRAPHS TO SING */}
+                {/* 1. PARAGRAPH PICKER */}
                 <div className="rounded-3xl water-surface p-5 sm:p-7">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
                       <h3 className="text-lg font-bold text-white tracking-tight">
                         1. Select Paragraph(s) to Sing
                       </h3>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Click a single section to jump straight to that timestamp in the 3-minute instrumental, or queue all.
+                        Pick any paragraph(s) or click &ldquo;Sing Only This&rdquo; to jump directly there in the song.
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={selectAllParagraphs}
-                        className="px-3.5 py-1.5 rounded-full water-surface-clear text-[11px] font-semibold text-slate-200 hover:text-white"
-                      >
-                        Full Song
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={selectAllParagraphs}
+                      className="px-3.5 py-1.5 rounded-full water-surface-clear text-[11px] font-semibold text-slate-200 hover:text-white"
+                    >
+                      Full Song
+                    </button>
                   </div>
 
                   {loadingLyrics ? (
-                    <div className="py-10 text-center text-sm text-slate-300">
-                      Loading synced song paragraphs...
+                    <div className="py-8 text-center text-sm text-slate-300">
+                      Loading synced lyrics...
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-h-[280px] overflow-y-auto pr-1">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-h-[270px] overflow-y-auto pr-1">
                       {paragraphs.map((p) => {
                         const checked = selectedIndices.includes(p.index);
                         return (
@@ -1060,13 +985,8 @@ const SingStudio = () => {
                   )}
                 </div>
 
-                {/* STEP 2: SYNCHRONIZED KARAOKE STAGE */}
-                <div
-                  onClick={() => {
-                    if (sessionState === 'singing') stopSingingSession(true);
-                  }}
-                  className="relative rounded-3xl water-surface p-6 sm:p-10 min-h-[320px] flex flex-col justify-center overflow-hidden"
-                >
+                {/* 2. SYNCHRONIZED LYRIC TELEPROMPTER */}
+                <div className="relative rounded-3xl water-surface p-6 sm:p-10 min-h-[300px] flex flex-col justify-center overflow-hidden">
                   {sessionState === 'countdown' && countdown !== null && (
                     <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#040408]/85 backdrop-blur-xl">
                       <span className="text-xs uppercase tracking-[0.34em] text-[#e6dec8] mb-3">
@@ -1078,26 +998,38 @@ const SingStudio = () => {
                     </div>
                   )}
 
+                  {sessionState === 'paused' && (
+                    <div className="mb-4 px-4 py-2 rounded-full bg-amber-400/15 border border-amber-300/35 text-amber-200 text-xs font-semibold uppercase tracking-[0.2em] text-center mx-auto">
+                      Paused at {formatClock(currentTrackTime)} &mdash; Click Resume or Stop
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between mb-6 pb-3 border-b border-white/[0.08]">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#e6dec8]">
-                      2. Synchronized Lyrics
+                      2. Lyrics
                     </span>
                     <span className="text-xs text-slate-400">
                       {sessionState === 'singing'
-                        ? 'Click anywhere on stage or press Esc to Stop'
-                        : 'Select paragraphs and press Start Singing'}
+                        ? 'Singing live • Press Pause or Stop anytime'
+                        : sessionState === 'paused'
+                        ? 'Paused'
+                        : 'Select paragraphs and click Start Singing'}
                     </span>
                   </div>
 
                   {activeLines.length === 0 ? (
-                    <div className="py-12 text-center text-slate-300 text-sm">
-                      Select at least one paragraph above to queue lyrics.
+                    <div className="py-10 text-center text-slate-300 text-sm">
+                      Select at least one paragraph above.
                     </div>
                   ) : (
-                    <div className="max-h-[340px] overflow-y-auto space-y-4 pr-2 py-4 text-center">
+                    <div className="max-h-[320px] overflow-y-auto space-y-4 pr-2 py-4 text-center">
                       {activeLines.map((lineObj, idx) => {
-                        const isActive = sessionState === 'singing' && idx === activeLineIdx;
-                        const isPast = sessionState === 'singing' && idx < activeLineIdx;
+                        const isActive =
+                          (sessionState === 'singing' || sessionState === 'paused') &&
+                          idx === activeLineIdx;
+                        const isPast =
+                          (sessionState === 'singing' || sessionState === 'paused') &&
+                          idx < activeLineIdx;
 
                         return (
                           <div
