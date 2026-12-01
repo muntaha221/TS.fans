@@ -1,6 +1,4 @@
-// Live lyrics fetcher using LRCLIB API with local caching
-
-const LYRICS_CACHE_PREFIX = 'swiftay_lyrics_cache_';
+// Live lyrics + LRC timestamped lyrics fetcher using LRCLIB API
 
 const VAULT_EXACT_LYRICS = {
   'patient zero': `[Chorus]
@@ -63,8 +61,27 @@ And when the toxins take their hold, you’d rather die than let it go
 But if you're sick of him, I got you, I was patient zero`
 };
 
-export const fetchLiveLyrics = async (title, artist = 'Taylor Swift') => {
-  if (!title) return null;
+export function parseLrc(syncedLyrics) {
+  if (!syncedLyrics || typeof syncedLyrics !== 'string') return [];
+  const lines = [];
+  const regex = /^\[(\d{2}):(\d{2}(?:\.\d{1,3})?)\]\s*(.*)$/;
+  for (const raw of syncedLyrics.split('\n')) {
+    const match = raw.trim().match(regex);
+    if (!match) continue;
+    const min = parseInt(match[1], 10);
+    const sec = parseFloat(match[2]);
+    const text = match[3].trim();
+    if (!text) continue;
+    lines.push({
+      timeSec: min * 60 + sec,
+      text,
+    });
+  }
+  return lines;
+}
+
+export const fetchSyncedLyrics = async (title, artist = 'Taylor Swift') => {
+  if (!title) return { plainLyrics: null, syncedLines: [], duration: 210 };
 
   const cleanTitle = title
     .replace(/\(Taylor's Version\)/gi, '')
@@ -74,34 +91,31 @@ export const fetchLiveLyrics = async (title, artist = 'Taylor Swift') => {
 
   const keyLower = cleanTitle.toLowerCase();
   if (VAULT_EXACT_LYRICS[keyLower]) {
-    return VAULT_EXACT_LYRICS[keyLower];
+    return { plainLyrics: VAULT_EXACT_LYRICS[keyLower], syncedLines: [], duration: 215 };
   }
-
-  const cacheKey = `${LYRICS_CACHE_PREFIX}${cleanTitle.toLowerCase()}`;
-
-  try {
-    const cached = localStorage.getItem(cacheKey);
-    if (cached) return cached;
-  } catch (e) {}
 
   try {
     const url = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(cleanTitle)}`;
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
-      if (data && data.plainLyrics && data.plainLyrics.trim().length > 20) {
-        const lyrics = data.plainLyrics.trim();
-        try {
-          localStorage.setItem(cacheKey, lyrics);
-        } catch (e) {}
-        return lyrics;
+      const plainLyrics = data?.plainLyrics?.trim() || null;
+      const syncedLines = parseLrc(data?.syncedLyrics);
+      const duration = Number(data?.duration) || 210;
+      if (plainLyrics || syncedLines.length > 0) {
+        return { plainLyrics, syncedLines, duration };
       }
     }
   } catch (err) {
-    console.warn(`[LyricsService] Failed to fetch live lyrics for ${title}:`, err.message);
+    console.warn(`[LyricsService] Failed to fetch synced lyrics for ${title}:`, err.message);
   }
 
-  return null;
+  return { plainLyrics: null, syncedLines: [], duration: 210 };
 };
 
-export default { fetchLiveLyrics };
+export const fetchLiveLyrics = async (title, artist = 'Taylor Swift') => {
+  const { plainLyrics } = await fetchSyncedLyrics(title, artist);
+  return plainLyrics;
+};
+
+export default { fetchLiveLyrics, fetchSyncedLyrics, parseLrc };

@@ -3,22 +3,96 @@ import discographyService from './services/discographyService';
 
 const axiosInstance = axios.create({
   baseURL: import.meta.env.PROD ? '/api' : 'http://localhost:5000/api',
-  timeout: 1500
+  timeout: 2500,
 });
 
-// Helper to simulate successful axios response structure
 const createMockResponse = (data, status = 200) => ({
   data,
   status,
   statusText: 'OK',
   headers: {},
-  config: {}
+  config: {},
 });
 
-// Resilient API wrapper: In production, use local vault. In dev, tries remote first then falls back.
+function extractVideoId(url = '') {
+  const match = url.match(/(?:v=|\/)([a-zA-Z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
+
+function pickBestInstrumental(items = [], cleanTitle = '') {
+  const titleLower = cleanTitle.toLowerCase();
+  const candidates = items
+    .map((item) => {
+      const videoId = extractVideoId(item.url || '');
+      const t = (item.title || '').toLowerCase();
+      const dur = Number(item.duration) || 0;
+      if (!videoId || dur < 95 || dur > 720) return null;
+
+      let score = 0;
+      if (t.includes('instrumental')) score += 5;
+      if (t.includes('karaoke')) score += 4;
+      if (t.includes('without vocals') || t.includes('no vocals') || t.includes('backing track')) score += 3;
+      if (t.includes('taylor swift')) score += 3;
+      if (t.includes(titleLower)) score += 4;
+      if (t.includes('live') || t.includes('cover') || t.includes('8d') || t.includes('slowed')) score -= 4;
+
+      return { videoId, title: item.title, durationSec: dur, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score);
+
+  return candidates[0] || null;
+}
+
+async function resolveInstrumentalClientSide(data) {
+  const cleanTitle = (data?.title || '')
+    .replace(/\(Taylor's Version\)/gi, '')
+    .replace(/\(From The Vault\)/gi, '')
+    .replace(/\[.*?\]/g, '')
+    .trim();
+
+  let youtubeVideoId = null;
+  let youtubeTitle = null;
+  let durationSec = 0;
+
+  if (cleanTitle) {
+    const queries = [
+      `Taylor Swift ${cleanTitle} official instrumental`,
+      `Taylor Swift ${cleanTitle} karaoke instrumental`,
+    ];
+
+    for (const q of queries) {
+      if (youtubeVideoId) break;
+      try {
+        const res = await fetch(
+          `https://api.piped.private.coffee/search?q=${encodeURIComponent(q)}&filter=videos`
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const best = pickBestInstrumental(json?.items || [], cleanTitle);
+          if (best) {
+            youtubeVideoId = best.videoId;
+            youtubeTitle = best.title;
+            durationSec = best.durationSec;
+          }
+        }
+      } catch {
+        // try next query
+      }
+    }
+  }
+
+  return createMockResponse({
+    title: cleanTitle,
+    youtubeVideoId,
+    youtubeTitle,
+    durationSec,
+    originalUrl: data?.previewUrl || null,
+  });
+}
+
 const api = {
   get: async (url, config = {}) => {
-    // In production, skip backend network calls and use local vault data directly (instant!)
     if (import.meta.env.PROD) {
       if (url === '/albums' || url === '/albums/') {
         return createMockResponse(discographyService.getAlbums());
@@ -27,18 +101,24 @@ const api = {
         const id = url.replace('/albums/', '').split('?')[0];
         const data = discographyService.getAlbumById(id);
         if (data) return createMockResponse(data);
-        const fallbackAlbum = discographyService.getAlbums().find(a => a._id === id || a._id === `album_${id}`) || discographyService.getAlbums()[0];
+        const fallbackAlbum =
+          discographyService.getAlbums().find((a) => a._id === id || a._id === `album_${id}`) ||
+          discographyService.getAlbums()[0];
         return createMockResponse({ album: fallbackAlbum, songs: fallbackAlbum?.songs || [] });
       }
       if (url.startsWith('/songs/preview/fetch')) {
         const term = config?.params?.term || 'Taylor Swift';
         try {
-          const itunesRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`);
+          const itunesRes = await fetch(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`
+          );
           const itunesData = await itunesRes.json();
           if (itunesData?.results?.[0]?.previewUrl) {
             return createMockResponse({ previewUrl: itunesData.results[0].previewUrl });
           }
-        } catch (e) {}
+        } catch {
+          // ignore network error
+        }
         return createMockResponse({ previewUrl: null });
       }
       if (url.startsWith('/songs/')) {
@@ -48,14 +128,6 @@ const api = {
       }
       if (url === '/fans' || url === '/fans/') {
         return createMockResponse(discographyService.getFans());
-      }
-      if (url === '/karaoke/covers') {
-        try {
-          const raw = localStorage.getItem('swiftay_vocal_covers_v1');
-          return createMockResponse(raw ? JSON.parse(raw) : []);
-        } catch {
-          return createMockResponse([]);
-        }
       }
     }
 
@@ -66,50 +138,42 @@ const api = {
       }
       return res;
     } catch (err) {
-      console.warn(`[API Fallback] Network request to GET ${url} failed, using local vault store.`, err.message);
+      console.warn(`[API Fallback] GET ${url} using local store:`, err.message);
 
-      // Fallback handlers
       if (url === '/albums' || url === '/albums/') {
         return createMockResponse(discographyService.getAlbums());
       }
-
       if (url.startsWith('/albums/')) {
         const id = url.replace('/albums/', '').split('?')[0];
         const data = discographyService.getAlbumById(id);
         if (data) return createMockResponse(data);
-        const fallbackAlbum = discographyService.getAlbums().find(a => a._id === id || a._id === `album_${id}`) || discographyService.getAlbums()[0];
+        const fallbackAlbum =
+          discographyService.getAlbums().find((a) => a._id === id || a._id === `album_${id}`) ||
+          discographyService.getAlbums()[0];
         return createMockResponse({ album: fallbackAlbum, songs: fallbackAlbum?.songs || [] });
       }
-
       if (url.startsWith('/songs/preview/fetch')) {
         const term = config?.params?.term || 'Taylor Swift';
         try {
-          const itunesRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`);
+          const itunesRes = await fetch(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`
+          );
           const itunesData = await itunesRes.json();
           if (itunesData?.results?.[0]?.previewUrl) {
             return createMockResponse({ previewUrl: itunesData.results[0].previewUrl });
           }
-        } catch (e) {}
+        } catch {
+          // ignore network error
+        }
         return createMockResponse({ previewUrl: null });
       }
-
       if (url.startsWith('/songs/')) {
         const id = url.replace('/songs/', '').split('?')[0];
         const song = discographyService.getSongById(id);
         if (song) return createMockResponse(song);
       }
-
       if (url === '/fans' || url === '/fans/') {
         return createMockResponse(discographyService.getFans());
-      }
-
-      if (url === '/karaoke/covers') {
-        try {
-          const raw = localStorage.getItem('swiftay_vocal_covers_v1');
-          return createMockResponse(raw ? JSON.parse(raw) : []);
-        } catch {
-          return createMockResponse([]);
-        }
       }
 
       throw err;
@@ -117,83 +181,41 @@ const api = {
   },
 
   post: async (url, data, config = {}) => {
+    if (url === '/karaoke/instrumental') {
+      if (import.meta.env.PROD) {
+        return resolveInstrumentalClientSide(data);
+      }
+      try {
+        const res = await axiosInstance.post(url, data, { ...config, timeout: 8000 });
+        if (res.data?.youtubeVideoId) return res;
+      } catch {
+        // fallback to CORS-safe Piped client lookup
+      }
+      return resolveInstrumentalClientSide(data);
+    }
+
     try {
       const res = await axiosInstance.post(url, data, config);
       return res;
     } catch (err) {
-      console.warn(`[API Fallback] Network request to POST ${url} failed, saving to local vault store.`, err.message);
+      console.warn(`[API Fallback] POST ${url} using local store:`, err.message);
 
       if (url === '/albums' || url === '/albums/') {
-        const newAlbum = discographyService.createAlbum(data);
-        return createMockResponse(newAlbum, 201);
+        return createMockResponse(discographyService.createAlbum(data), 201);
       }
-
       if (url === '/songs' || url === '/songs/') {
-        const newSong = discographyService.createSong(data);
-        return createMockResponse(newSong, 201);
+        return createMockResponse(discographyService.createSong(data), 201);
       }
-
       if (url.includes('/like')) {
         const songId = url.replace('/songs/', '').replace('/like', '');
-        const updatedLikes = discographyService.likeSong(songId);
-        return createMockResponse(updatedLikes);
+        return createMockResponse(discographyService.likeSong(songId));
       }
-
       if (url.includes('/comment')) {
         const songId = url.replace('/songs/', '').replace('/comment', '');
-        const comments = discographyService.addComment(songId, data);
-        return createMockResponse(comments);
+        return createMockResponse(discographyService.addComment(songId, data));
       }
-
       if (url === '/fans' || url === '/fans/') {
-        const newFan = discographyService.addFan(data);
-        return createMockResponse(newFan, 201);
-      }
-
-      if (url === '/karaoke/instrumental') {
-        const cleanTitle = (data?.title || '')
-          .replace(/\(Taylor's Version\)/gi, '')
-          .replace(/\(From The Vault\)/gi, '')
-          .replace(/\[.*?\]/g, '')
-          .trim();
-        let originalUrl = data?.previewUrl || null;
-        let instrumentalUrl = null;
-        let separationMode = 'stft_vocal_isolation';
-
-        if (!originalUrl && cleanTitle) {
-          try {
-            const itRes = await fetch(
-              `https://itunes.apple.com/search?term=${encodeURIComponent(`Taylor Swift ${cleanTitle}`)}&entity=song&limit=2`
-            );
-            const itData = await itRes.json();
-            originalUrl = itData?.results?.[0]?.previewUrl || null;
-          } catch {
-            // fallback
-          }
-        }
-
-        return createMockResponse({
-          title: cleanTitle,
-          originalUrl,
-          instrumentalUrl,
-          separationMode,
-        });
-      }
-
-      if (url === '/karaoke/covers') {
-        const newCover = {
-          _id: 'cover_' + Date.now(),
-          ...data,
-          createdAt: new Date().toISOString(),
-        };
-        try {
-          const existing = JSON.parse(localStorage.getItem('swiftay_vocal_covers_v1') || '[]');
-          const trimmed = [newCover, ...existing].slice(0, 8);
-          localStorage.setItem('swiftay_vocal_covers_v1', JSON.stringify(trimmed));
-        } catch {
-          // localStorage quota exceeded on large wav; return metadata for current session
-        }
-        return createMockResponse(newCover, 201);
+        return createMockResponse(discographyService.addFan(data), 201);
       }
 
       throw err;
@@ -212,19 +234,9 @@ const api = {
     try {
       return await axiosInstance.delete(url, config);
     } catch {
-      if (url.startsWith('/karaoke/covers/')) {
-        const id = url.replace('/karaoke/covers/', '');
-        try {
-          const existing = JSON.parse(localStorage.getItem('swiftay_vocal_covers_v1') || '[]');
-          const next = existing.filter((c) => c._id !== id);
-          localStorage.setItem('swiftay_vocal_covers_v1', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-      }
       return createMockResponse({ message: 'Removed' });
     }
-  }
+  },
 };
 
 export default api;

@@ -1,6 +1,34 @@
-const VocalCover = require('../models/VocalCover');
+function extractVideoId(url = '') {
+  const match = url.match(/(?:v=|\/)([a-zA-Z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
 
-// @desc    Resolve exact song audio + optional isolated instrumental stem
+function pickBestInstrumental(items = [], cleanTitle = '') {
+  const titleLower = cleanTitle.toLowerCase();
+  const candidates = items
+    .map((item) => {
+      const videoId = extractVideoId(item.url || '');
+      const t = (item.title || '').toLowerCase();
+      const dur = Number(item.duration) || 0;
+      if (!videoId || dur < 95 || dur > 720) return null;
+
+      let score = 0;
+      if (t.includes('instrumental')) score += 5;
+      if (t.includes('karaoke')) score += 4;
+      if (t.includes('without vocals') || t.includes('no vocals') || t.includes('backing track')) score += 3;
+      if (t.includes('taylor swift')) score += 3;
+      if (t.includes(titleLower)) score += 4;
+      if (t.includes('live') || t.includes('cover') || t.includes('8d') || t.includes('slowed')) score -= 4;
+
+      return { videoId, title: item.title, durationSec: dur, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score);
+
+  return candidates[0] || null;
+}
+
+// @desc    Resolve full-length official instrumental YouTube track + fallback metadata
 // @route   POST /api/karaoke/instrumental
 const resolveInstrumental = async (req, res) => {
   try {
@@ -15,157 +43,74 @@ const resolveInstrumental = async (req, res) => {
       .replace(/\[.*?\]/g, '')
       .trim();
 
-    let originalUrl = previewUrl || null;
-    let instrumentalUrl = null;
-    let separationMode = 'stft_vocal_isolation';
+    let youtubeVideoId = null;
+    let youtubeTitle = null;
+    let durationSec = 0;
 
-    // 1. Resolve exact original song audio if not already present
-    if (!originalUrl) {
+    // 1. Search Piped API for full-length official instrumental
+    const queries = [
+      `${artist} ${cleanTitle} official instrumental`,
+      `${artist} ${cleanTitle} karaoke instrumental`,
+    ];
+
+    for (const q of queries) {
+      if (youtubeVideoId) break;
       try {
         const searchRes = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${cleanTitle}`)}&entity=song&limit=3`
+          `https://api.piped.private.coffee/search?q=${encodeURIComponent(q)}&filter=videos`,
+          { signal: AbortSignal.timeout(6000) }
         );
-        const searchData = await searchRes.json();
-        const match = (searchData?.results || []).find((r) =>
-          (r.artistName || '').toLowerCase().includes('taylor swift')
-        ) || searchData?.results?.[0];
-        if (match?.previewUrl) {
-          originalUrl = match.previewUrl;
+        if (searchRes.ok) {
+          const data = await searchRes.json();
+          const best = pickBestInstrumental(data?.items || [], cleanTitle);
+          if (best) {
+            youtubeVideoId = best.videoId;
+            youtubeTitle = best.title;
+            durationSec = best.durationSec;
+          }
         }
-      } catch (err) {
-        console.warn('[Karaoke] Original audio lookup failed:', err.message);
+      } catch {
+        // try next query or YouTube HTML search
       }
     }
 
-    // 2. Check if an official matching instrumental track exists on iTunes
-    try {
-      const instRes = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(`${cleanTitle} ${artist} instrumental`)}&entity=song&limit=5`
-      );
-      const instData = await instRes.json();
-      const titleLower = cleanTitle.toLowerCase();
-      const exactInst = (instData?.results || []).find((r) => {
-        const t = (r.trackName || '').toLowerCase();
-        return t.includes(titleLower) && (t.includes('instrumental') || t.includes('karaoke'));
-      });
-      if (exactInst?.previewUrl) {
-        instrumentalUrl = exactInst.previewUrl;
-        separationMode = 'official_instrumental';
+    // 2. Fallback: parse YouTube search results page if Piped fails
+    if (!youtubeVideoId) {
+      try {
+        const ytRes = await fetch(
+          `https://www.youtube.com/results?search_query=${encodeURIComponent(`${artist} ${cleanTitle} official instrumental`)}`,
+          {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+            signal: AbortSignal.timeout(6000),
+          }
+        );
+        if (ytRes.ok) {
+          const html = await ytRes.text();
+          const idMatch = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+          if (idMatch) {
+            youtubeVideoId = idMatch[1];
+            youtubeTitle = `${cleanTitle} (Instrumental)`;
+            durationSec = 210;
+          }
+        }
+      } catch {
+        // leave null
       }
-    } catch {
-      // Fall back smoothly to exact original audio + STFT spectral vocal separation
     }
 
     return res.json({
       title: cleanTitle,
-      originalUrl,
-      instrumentalUrl,
-      separationMode,
+      youtubeVideoId,
+      youtubeTitle,
+      durationSec,
+      originalUrl: previewUrl || null,
     });
   } catch (error) {
     console.error('[Karaoke] resolveInstrumental error:', error);
-    return res.status(500).json({ message: 'Failed to resolve karaoke instrumental' });
-  }
-};
-
-// @desc    CORS-safe audio fetch proxy restricted strictly to Apple/iTunes audio CDN
-// @route   GET /api/karaoke/proxy-audio
-const proxyAudio = async (req, res) => {
-  try {
-    const rawUrl = req.query.url;
-    if (!rawUrl || typeof rawUrl !== 'string') {
-      return res.status(400).json({ message: 'Missing audio URL' });
-    }
-
-    const parsed = new URL(rawUrl);
-    const allowedHosts = ['audio-ssl.itunes.apple.com', 'is1-ssl.mzstatic.com'];
-    if (!allowedHosts.includes(parsed.hostname)) {
-      return res.status(403).json({ message: 'Host not permitted for audio proxy' });
-    }
-
-    const upstream = await fetch(parsed.toString());
-    if (!upstream.ok) {
-      return res.status(upstream.status).json({ message: 'Upstream audio fetch failed' });
-    }
-
-    const arrayBuf = await upstream.arrayBuffer();
-    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mp4');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    return res.send(Buffer.from(arrayBuf));
-  } catch (error) {
-    console.error('[Karaoke] proxyAudio error:', error);
-    return res.status(500).json({ message: 'Failed to stream audio' });
-  }
-};
-
-// @desc    Get saved vocal covers
-// @route   GET /api/karaoke/covers
-const getCovers = async (req, res) => {
-  try {
-    const covers = await VocalCover.find().sort({ createdAt: -1 }).limit(30);
-    return res.json(covers);
-  } catch (error) {
-    console.error('[Karaoke] getCovers error:', error);
-    return res.status(500).json({ message: 'Failed to load saved covers' });
-  }
-};
-
-// @desc    Save mixed vocal cover
-// @route   POST /api/karaoke/covers
-const saveCover = async (req, res) => {
-  try {
-    const {
-      songId,
-      songTitle,
-      albumTitle,
-      albumCover,
-      singerName,
-      syncScore,
-      vocalScore,
-      syncOffsetMs,
-      durationSec,
-      audioDataUrl,
-    } = req.body || {};
-
-    if (!songTitle || !audioDataUrl) {
-      return res.status(400).json({ message: 'songTitle and audioDataUrl are required' });
-    }
-
-    const cover = await VocalCover.create({
-      songId: songId || 'custom',
-      songTitle,
-      albumTitle: albumTitle || 'Taylor Swift',
-      albumCover: albumCover || '/hero.jpg',
-      singerName: (singerName || 'Guest Swiftie').slice(0, 40),
-      syncScore: Number(syncScore) || 0,
-      vocalScore: Number(vocalScore) || 0,
-      syncOffsetMs: Number(syncOffsetMs) || 0,
-      durationSec: Number(durationSec) || 0,
-      audioDataUrl,
-    });
-
-    return res.status(201).json(cover);
-  } catch (error) {
-    console.error('[Karaoke] saveCover error:', error);
-    return res.status(400).json({ message: 'Failed to save cover' });
-  }
-};
-
-// @desc    Delete saved vocal cover
-// @route   DELETE /api/karaoke/covers/:id
-const deleteCover = async (req, res) => {
-  try {
-    await VocalCover.findByIdAndDelete(req.params.id);
-    return res.json({ message: 'Cover removed' });
-  } catch {
-    return res.status(500).json({ message: 'Failed to remove cover' });
+    return res.status(500).json({ message: 'Failed to resolve full-length instrumental' });
   }
 };
 
 module.exports = {
   resolveInstrumental,
-  proxyAudio,
-  getCovers,
-  saveCover,
-  deleteCover,
 };
