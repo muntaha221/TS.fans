@@ -2,17 +2,17 @@ export const SHADER_VARIANTS = {
   pearl: {
     id: 'pearl',
     label: 'Obsidian Water',
-    subtitle: 'Deep Obsidian & Moonlit Caustics',
-    bgColor: [0.014, 0.016, 0.028], // True sleek dark (#040408)
-    colorA: [0.16, 0.14, 0.36],    // Subtle nocturnal indigo
-    colorB: [0.10, 0.25, 0.38],    // Deep slate cyan
-    colorC: [0.44, 0.40, 0.34],    // Muted champagne sheen
-    turbulence: 1.3,
-    waveScale: 2.2,
-    caustic: 0.85,
-    prism: 0.28,
-    glow: 0.52,
-    speed: 0.9,
+    subtitle: '3D Moonlit Water & Deep Obsidian',
+    bgColor: [0.016, 0.019, 0.036], // Rich dark obsidian (#040509)
+    colorA: [0.24, 0.20, 0.50],    // Deep twilight indigo
+    colorB: [0.16, 0.36, 0.54],    // Luminous nocturnal cyan
+    colorC: [0.64, 0.58, 0.48],    // Champagne moonlit glint
+    turbulence: 1.45,
+    waveScale: 2.35,
+    caustic: 1.05,
+    prism: 0.38,
+    glow: 0.85,
+    speed: 1.0,
   },
   aurora: {
     id: 'aurora',

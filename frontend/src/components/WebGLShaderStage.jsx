@@ -69,59 +69,73 @@ const FRAGMENT_SHADER = `
     return v;
   }
 
+  // Sculpted 3D wave height field used for normal lighting & liquid relief
+  float waveHeight(vec2 p, float t) {
+    float n = fbm(p * 0.85 + vec2(t * 0.22, -t * 0.15));
+    float w1 = sin(p.x * 1.65 + t * 0.85 + n * 3.4);
+    float w2 = cos(p.y * 1.45 - t * 0.72 + n * 2.9);
+    float w3 = sin((p.x + p.y) * 1.9 + t * 0.65);
+    return (w1 * 0.42 + w2 * 0.38 + w3 * 0.20) * 0.5 + n * 0.45;
+  }
+
   void main() {
     vec2 uv = v_uv;
     float aspect = u_resolution.x / max(u_resolution.y, 1.0);
     vec2 st = (uv - 0.5) * vec2(aspect, 1.0);
 
-    float t = u_time * u_speed + u_scroll * 3.0;
+    float t = u_time * u_speed + u_scroll * 3.2;
     vec2 p = st * u_waveScale;
     p.y -= u_scroll * 0.8;
 
-    // Interactive pointer fluid lens + ripple
+    // Interactive pointer fluid ripple
     vec2 m = (u_mouse - 0.5) * vec2(aspect, 1.0);
     vec2 toMouse = st - m;
     float mDist = length(toMouse);
-    float mAura = exp(-mDist * 2.4);
-    float mRipple = sin(mDist * 18.0 - u_time * 3.2) * exp(-mDist * 3.8) * 0.11;
-    p += normalize(toMouse + 0.0001) * (mAura * 0.20 + mRipple);
+    float mAura = exp(-mDist * 2.2);
+    float mRipple = sin(mDist * 20.0 - u_time * 3.4) * exp(-mDist * 3.5) * 0.14;
+    p += normalize(toMouse + 0.0001) * (mAura * 0.24 + mRipple);
 
-    float n1 = fbm(p * 0.85 + vec2(t * 0.20, -t * 0.14));
-    float n2 = fbm(p * 1.15 - vec2(t * 0.16, t * 0.22) + n1 * u_turbulence);
-    float fluid = smoothstep(0.30, 0.72, n2);
+    // 3D Wave Surface Normal via finite differences
+    float eps = 0.045;
+    float hC = waveHeight(p, t);
+    float hX = waveHeight(p + vec2(eps, 0.0), t);
+    float hY = waveHeight(p + vec2(0.0, eps), t);
+    vec3 normal = normalize(vec3((hC - hX) * 6.5, (hC - hY) * 6.5, 1.0));
 
-    // Subtle undulating dark water ribbons
-    float waveWarp1 = sin(st.x * 2.2 + t * 0.72 + n1 * 4.0) * 0.34;
-    float waveWarp2 = cos(st.x * 1.9 - t * 0.58 + n2 * 4.2) * 0.36;
+    // Directional 3D lighting + moonlit specular highlights along wave crests
+    vec3 lightDir = normalize(vec3(m.x * 0.9 + 0.35, m.y * 0.9 + 0.55, 0.85));
+    float diffuse = max(dot(normal, lightDir), 0.0);
+    vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
+    float spec = pow(max(dot(normal, halfVec), 0.0), 18.0);
+    float fresnel = pow(1.0 - max(normal.z, 0.0), 2.2);
 
-    float rib1 = exp(-abs(st.y * 1.95 + waveWarp1 - 0.14) * 4.0);
-    float rib2 = exp(-abs(st.y * 1.85 - waveWarp2 + 0.20) * 4.2);
+    // Subtle undulating dark water ribbons + crisp caustics
+    float n1 = fbm(p * 0.92 + vec2(t * 0.22, -t * 0.16));
+    float rib1 = exp(-abs(st.y * 1.9 + sin(st.x * 2.2 + t * 0.78 + n1 * 3.8) * 0.36 - 0.12) * 3.6);
+    float rib2 = exp(-abs(st.y * 1.8 - cos(st.x * 1.9 - t * 0.62 + hC * 3.2) * 0.36 + 0.18) * 3.9);
+    float cField = abs(sin((p.x + n1 * 2.5) * 2.9 + t * 0.8) * cos((p.y + hC * 2.3) * 2.9 - t * 0.66));
+    float causticNet = pow(1.0 - clamp(cField, 0.0, 1.0), 4.2) * u_caustic;
 
-    // Shimmering dark water caustic net
-    float cField = abs(sin((p.x + n1 * 2.4) * 3.0 + t * 0.76) * cos((p.y + n2 * 2.4) * 3.0 - t * 0.64));
-    float causticNet = pow(1.0 - clamp(cField, 0.0, 1.0), 4.5) * u_caustic;
+    // Deep obsidian base lifted cleanly by 3D wave relief & moonlit reflections
+    vec3 col = u_bgColor + u_colorA * diffuse * 0.24;
+    col = mix(col, u_colorA * 0.42 + u_bgColor * 0.65, smoothstep(-0.2, 0.85, hC) * 0.52);
 
-    // True dark obsidian base
-    vec3 col = u_bgColor;
-    col = mix(col, u_colorA * 0.26 + u_bgColor * 0.82, fluid * 0.52);
+    col += u_colorA * rib1 * 0.20 * u_glow;
+    col += u_colorB * rib2 * 0.22 * u_glow;
+    col += mix(u_colorB, u_colorC, 0.55) * causticNet * 0.24 * u_glow;
 
-    // Refined water wave highlights (moody & easy on eyes)
-    col += u_colorA * rib1 * 0.13 * u_glow;
-    col += u_colorB * rib2 * 0.14 * u_glow;
-    col += mix(u_colorB, u_colorC, 0.45) * causticNet * 0.19 * u_glow;
+    // Crisp 3D specular wave highlights + rim sheen
+    col += u_colorC * spec * 0.34 * u_glow;
+    col += u_colorB * fresnel * 0.18 * u_glow;
 
-    // Interactive cursor ripple & variant-switch pulse
-    float pulseRing = exp(-pow(mDist - (1.0 - u_pulse) * 2.8, 2.0) * 7.0) * u_pulse;
-    col += mix(u_colorB, u_colorC, 0.5) * mAura * 0.10 * u_glow;
-    col += u_colorC * pulseRing * 0.18;
+    // Pointer illumination + scroll energy
+    col += mix(u_colorB, u_colorC, 0.5) * mAura * 0.16 * u_glow;
+    col += u_colorB * min(u_velocity, 1.0) * (causticNet * 0.18 + spec * 0.15);
 
-    // Scroll velocity shimmer
-    col += u_colorB * min(u_velocity, 1.0) * (causticNet * 0.14 + rib1 * 0.08);
-
-    float vig = 1.0 - smoothstep(0.40, 1.32, length(uv - 0.5)) * 0.48;
+    float vig = 1.0 - smoothstep(0.45, 1.35, length(uv - 0.5)) * 0.42;
     col *= vig;
 
-    gl_FragColor = vec4(clamp(col, 0.0, 0.42), 1.0);
+    gl_FragColor = vec4(clamp(col, 0.0, 0.58), 1.0);
   }
 `;
 

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import AlbumCard from '../components/AlbumCard';
 import QuotesVault from '../components/QuotesVault';
 import WebGLShaderStage from '../components/WebGLShaderStage';
-import { SHADER_VARIANTS } from '../data/shaderVariants';
 import WebGLImageShader from '../components/WebGLImageShader';
 import { VISUAL_GALLERY, ICONIC_SPEECHES } from '../data/journeyData';
 import { usePlayer } from '../context/PlayerContext';
@@ -65,17 +64,9 @@ const HERO_SHADER_FRAMES = [
   },
 ];
 
-const SHADER_SWATCHES = {
-  pearl: 'from-[#8a7df5] via-[#73d1fa] to-[#f2e3c7]',
-  aurora: 'from-[#bd8af9] via-[#f59ed6] to-[#85dbfc]',
-  caustic: 'from-[#47c2f5] via-[#9ee0fa] to-[#ad9efa]',
-  champagne: 'from-[#f0c48f] via-[#d98fc2] to-[#a394f5]',
-};
-
 const HERO_IMAGES_ONLY = HERO_SHADER_FRAMES.map((f) => f.src);
 
 const Home = () => {
-  const [activeShader, setActiveShader] = useState('pearl');
   const [activeFrameIdx, setActiveFrameIdx] = useState(0);
   const { playSong } = usePlayer();
 
@@ -315,8 +306,8 @@ const Home = () => {
 
   return (
     <div ref={containerRef} className="relative text-slate-100 min-h-screen overflow-x-hidden">
-      {/* FULL-VIEWPORT GSAP-CONTROLLED WEBGL / GLSL SHADER CANVAS */}
-      <WebGLShaderStage variant={activeShader} />
+      {/* FULL-VIEWPORT GSAP-CONTROLLED 3D WATER SHADER CANVAS */}
+      <WebGLShaderStage variant="pearl" />
 
       {/* Subtle dark atmospheric veil */}
       <div
@@ -365,7 +356,7 @@ const Home = () => {
                 </p>
 
                 {/* Primary Actions */}
-                <div className="hero-fade-item flex flex-wrap items-center justify-center lg:justify-start gap-3 mb-7">
+                <div className="hero-fade-item flex flex-wrap items-center justify-center lg:justify-start gap-3">
                   <Link
                     to="/journey"
                     className="water-caustic px-6 py-3 rounded-full bg-[#f5f2eb] text-[#0b0e1a] font-bold text-xs uppercase tracking-[0.16em] hover:bg-white transition-all duration-300 shadow-[0_14px_40px_-8px_rgba(255,255,255,0.38)] flex items-center gap-2"
@@ -404,41 +395,16 @@ const Home = () => {
                     <span>Listen Vault</span>
                   </button>
                 </div>
-
-                {/* Live GLSL Shader Variant Switcher */}
-                <div className="hero-fade-item inline-flex flex-col items-center lg:items-start gap-2">
-                  <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.26em] text-slate-200/85">
-                    <span>GLSL Shader Atmosphere</span>
-                    <span className="w-1 h-1 rounded-full bg-white/40" />
-                    <span className="text-[#f3ead6]">{SHADER_VARIANTS[activeShader]?.subtitle}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center lg:justify-start gap-1.5 p-1.5 rounded-2xl sm:rounded-full water-surface-clear">
-                    {Object.values(SHADER_VARIANTS).map((preset) => {
-                      const isSelected = activeShader === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => setActiveShader(preset.id)}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold tracking-wide whitespace-nowrap transition-all duration-300 ${isSelected
-                            ? 'bg-white text-[#0d1122] shadow-md'
-                            : 'text-slate-100 hover:text-white hover:bg-white/[0.12]'
-                            }`}
-                        >
-                          <span
-                            className={`w-2.5 h-2.5 rounded-full bg-gradient-to-tr ${SHADER_SWATCHES[preset.id]} ring-1 ring-white/40`}
-                          />
-                          <span>{preset.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </div>
 
-              {/* Right Column: Interactive WebGL GLSL Image Ripple & Chromatic Shader Display */}
-              <div className="lg:col-span-5 flex justify-center">
-                <div className="hero-shader-frame relative w-full max-w-[400px] rounded-[2rem] p-2.5 water-surface water-caustic">
+              {/* Right Column: Interactive 3D Stage Frame with Liquid Depth */}
+              <div className="lg:col-span-5 flex justify-center" style={{ perspective: '1200px' }}>
+                <div
+                  onPointerMove={handleCardPointerMove}
+                  onPointerLeave={handleCardPointerLeave}
+                  style={{ transformStyle: 'preserve-3d' }}
+                  className="hero-shader-frame relative w-full max-w-[400px] rounded-[2rem] p-2.5 water-surface water-caustic shadow-[0_35px_85px_-20px_rgba(0,0,0,0.9),0_0_45px_-12px_rgba(139,124,246,0.28)]"
+                >
                   <div className="relative aspect-square rounded-[1.5rem] overflow-hidden bg-[#06070c]">
                     <WebGLImageShader
                       images={HERO_IMAGES_ONLY}
@@ -447,20 +413,26 @@ const Home = () => {
                     />
 
                     {/* Subtle translucent editorial scrim */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#101426]/85 via-transparent to-transparent pointer-events-none" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#05060b]/85 via-transparent to-transparent pointer-events-none" />
 
-                    {/* Top Interactive Shader Badge */}
-                    <div className="absolute top-4 left-4 right-4 flex items-center justify-between pointer-events-none">
+                    {/* Top Interactive 3D Stage Badge */}
+                    <div
+                      style={{ transform: 'translateZ(26px)' }}
+                      className="absolute top-4 left-4 right-4 flex items-center justify-between pointer-events-none"
+                    >
                       <span className="px-3 py-1 rounded-full water-surface-clear text-[10px] font-semibold uppercase tracking-[0.22em] text-white/95">
-                        Interactive GLSL Surface
+                        3D Eras Stage
                       </span>
                       <span className="px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-md text-[10px] font-mono text-[#f3ead6]">
                         0{activeFrameIdx + 1} / 0{HERO_SHADER_FRAMES.length}
                       </span>
                     </div>
 
-                    {/* Bottom Plate + Frame Switcher */}
-                    <div className="absolute bottom-4 left-4 right-4 p-4 rounded-2xl water-surface-clear">
+                    {/* Bottom 3D Elevated Glass Plate + Frame Switcher */}
+                    <div
+                      style={{ transform: 'translateZ(34px)' }}
+                      className="absolute bottom-4 left-4 right-4 p-4 rounded-2xl water-surface-clear shadow-2xl"
+                    >
                       <div className="flex items-end justify-between gap-3">
                         <div>
                           <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#f3ead6]">
@@ -628,7 +600,12 @@ const Home = () => {
 
           <div className="featured-albums-grid grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8">
             {FEATURED_ALBUMS.map((album) => (
-              <div key={album._id} className="album-card-reveal">
+              <div
+                key={album._id}
+                onPointerMove={handleCardPointerMove}
+                onPointerLeave={handleCardPointerLeave}
+                className="album-card-reveal will-change-transform"
+              >
                 <AlbumCard album={album} />
               </div>
             ))}
